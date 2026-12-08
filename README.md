@@ -6,7 +6,7 @@ The page is unchanged apart from a few messages. A small adapter (`env-supabase.
 | claude.ai gave the page | Here it comes from |
 |---|---|
 | The saved data | Supabase Postgres, table `docs` (one row per record, same names as before) |
-| Who is signed in, admin or not | Supabase sign-in by email link + the **Team access** list |
+| Who is signed in, admin or not | Supabase sign-in (email + password, or an emailed link) + the **Team access** list |
 | Proposal PDFs | Supabase Storage, private bucket `assets` |
 | Live updates between open tabs | Supabase Realtime |
 | Reading fees from PDFs with Claude | Optional Supabase Edge Function `claude` (needs an Anthropic API key) |
@@ -21,7 +21,7 @@ The page is unchanged apart from a few messages. A small adapter (`env-supabase.
 
 ```
 index.html                     the dashboard
-config.js                      your Supabase URL and public key (you fill this in)
+config.js                      your Supabase URL and publishable key (you fill this in)
 env-supabase.js                the adapter
 supabase/schema.sql            tables, access rules, storage; run once
 supabase/functions/claude/     optional: reading fees from proposal PDFs
@@ -37,34 +37,46 @@ supabase/functions/claude/     optional: reading fees from proposal PDFs
 1. Open `supabase/schema.sql`. On the **last line**, change `you@env-va.com` to your own email. That makes you the first admin.
 2. In Supabase, go to **SQL Editor → New query**, paste the whole file and click **Run**.
 
-### 3. Set up sign-in emails (needed)
-Supabase's built-in email sends only 2 messages an hour, and only to people on the Supabase project itself. Before the team can sign in, connect an email sender:
+**2b. Already ran `schema.sql` before December 8?** Run this one line too, in the same SQL Editor, so admins can set people's initials:
+```sql
+alter table public.members add column if not exists initials text check (initials ~ '^[A-Z]{1,4}$');
+```
 
-1. Create a free account with an email sending service such as Resend, Brevo or SendGrid. Verify `env-va.com`, or a subdomain such as `mail.env-va.com`, as the sender.
-2. In Supabase, go to **Authentication → Emails → SMTP Settings**. Turn on custom SMTP and enter the service's SMTP details.
-3. Optionally, edit the **Magic Link** email template so it mentions ENV.
+### 3. Decide how people sign in
+**Option A: passwords you create (the default, no email service needed).**
+For each person:
+1. In Supabase, go to **Authentication → Users → Add user → Create new user**.
+2. Enter their email and a starting password, tick **Auto Confirm User**, and click **Create user**.
+3. Give them the password. They can change it later under **Account → Change password**.
 
-People stay signed in on each device, so they rarely need a new link.
+If someone forgets their password, open their entry under **Authentication → Users** and set a new one.
+Also turn off **Authentication → Sign In / Providers → Email → Allow new users to sign up**, so only people you create can sign in.
+Even if someone did sign up, they would see nothing unless they're on the Team access list.
+
+**Option B: emailed sign-in links.**
+Set `signIn: 'link'` (or `'both'`) in `config.js`. Supabase's built-in email sends only 2 messages an hour, and only to people on the Supabase project itself, so you'll need an email sending service:
+1. Create a free account with Resend, Brevo or SendGrid, and verify `env-va.com` as the sender.
+2. In Supabase, go to **Authentication → Emails → SMTP Settings**, turn on custom SMTP and enter the service's details.
 
 ### 4. Put the site on GitHub
-1. Create a repository, for example `env-dashboard`. A **private** repository needs a paid GitHub plan to use Pages. A public repository is fine: it holds no data, and the anon key is meant to be public.
+1. Create a repository, for example `env-dashboard`. A **private** repository needs a paid GitHub plan to use Pages. A public repository is fine: it holds no data, and the publishable key is meant to be public.
 2. Upload these files, keeping the folders as they are.
 3. Go to **Settings → Pages → Build and deployment**, choose **Deploy from a branch**, then **main** and **/ (root)**. Save.
 4. After a minute the site is at `https://<your-github-name>.github.io/env-dashboard/`.
 
 ### 5. Connect the site and Supabase
-1. In Supabase, go to **Project Settings → API**. Copy the **Project URL** and the **anon public** key into `config.js` on GitHub.
-   **Never** use the `service_role` key here.
-2. In Supabase, go to **Authentication → URL Configuration**:
-   - Set **Site URL** to your GitHub Pages address.
-   - Add the same address under **Redirect URLs**.
+1. In your Supabase project, click **Connect** at the top of the page. It shows the **Project URL** and the **Publishable key** (starts with `sb_publishable_`).
+   You can also find them under **Project Settings → Data API** (Project URL) and **Project Settings → API Keys** (Publishable key).
+2. Put both into `config.js` on GitHub. **Never** use a secret key (`sb_secret_...`) or the `service_role` key.
+3. In Supabase, go to **Authentication → URL Configuration**. Set **Site URL** to your GitHub Pages address.
 
 ### 6. Sign in and bring your data over
-1. Open the site, enter your email and click the link in the email. Open the link in the same browser.
+1. Create your own sign-in (step 3), open the site and sign in.
 2. On the claude.ai dashboard, click **Download backup**. It saves one `.zip` with all records and proposal PDFs.
 3. On the new site, go to **Account (your initials, top right) → Import a claude.ai backup** and choose that `.zip`.
    Importing again later replaces records with the same name. Nothing else is deleted.
 4. Go to **Account → Team access** and add each person's email. Choose **Admin** or **Team member**.
+   Each person needs both a Team access entry, which decides what they can see, and a sign-in from step 3.
 
 People keep their own timesheets if their sign-in email matches the email on their People entry. If it doesn't match, link them again from Timesheets → People.
 

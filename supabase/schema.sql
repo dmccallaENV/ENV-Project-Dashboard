@@ -14,6 +14,7 @@ create table if not exists public.members (
   role       text not null default 'staff' check (role in ('admin','staff')),
   name       text,
   user_id    uuid unique,                -- filled in the first time they sign in
+  initials   text check (initials ~ '^[A-Z]{1,4}$'),  -- optional; set by an admin under Team access
   created_at timestamptz not null default now()
 );
 
@@ -31,6 +32,9 @@ create table if not exists public.docs (
   constraint docs_path_ok check (path ~ '^[A-Za-z0-9_.~:@+-]+(/[A-Za-z0-9_.~:@+-]+)*$'
                                  and array_length(string_to_array(path, '/'), 1) % 2 = 0)
 );
+-- databases created before initials existed
+alter table public.members add column if not exists initials text check (initials ~ '^[A-Z]{1,4}$');
+
 create index if not exists docs_collection_idx on public.docs (collection);
 
 -- realtime needs the whole old row on delete/update
@@ -173,5 +177,5 @@ create policy assets_delete on storage.objects for delete to authenticated using
 
 -- ---------- first admin: CHANGE THIS EMAIL to yours before running ----------
 insert into public.members (email, role, name)
-values (lower('dmccalla@env-va.com'), 'admin', 'Admin')
+values (lower('you@env-va.com'), 'admin', 'Admin')
 on conflict (email) do update set role = 'admin';

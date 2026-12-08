@@ -7,7 +7,7 @@
 // then set claudeReadsProposals: true in config.js.
 //
 // Only signed-in admins (public.members role 'admin') may call it.
-import { createClient } from 'npm:@supabase/supabase-js@2.45.4';
+import { createClient } from 'npm:@supabase/supabase-js@2.112.4';
 
 const MODEL = Deno.env.get('CLAUDE_MODEL') ?? 'claude-sonnet-5-5';
 const cors = {
@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
 
   // who is asking: their own token, checked against the team list
   const auth = req.headers.get('Authorization') ?? '';
-  const sb = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+  const sb = createClient(Deno.env.get('SUPABASE_URL')!, (Deno.env.get('SUPABASE_PUBLISHABLE_KEY') ?? Deno.env.get('SUPABASE_ANON_KEY'))!, {
     global: { headers: { Authorization: auth } },
   });
   const { data: who, error: whoErr } = await sb.rpc('whoami');

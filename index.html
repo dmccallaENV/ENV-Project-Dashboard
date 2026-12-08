@@ -1031,7 +1031,7 @@ let toastT; function toast(msg){ const t=document.getElementById('ts-toast'); t.
 const S = {
   team: [], loaded:false, db:null, user:null, uid:null, myEmail:'', isAdmin:false, canWrite:true,
   me:'', dl:null, sheets:new Map(), exists:new Set(), appr:new Map(), claims:[], profilesById:{},
-  wk: THIS_MON, who: '', colWk: lastDue(), rep: {range:'ytd', person:''}, sharedCodes:[]
+  wk: THIS_MON, who: '', colWk: lastDue(), rep: {range:'ytd', person:''}, sharedCodes:[], hiddenCodes:new Set(), codesOpen:false, codesQ:''
 };
 let ED = null;
 const chains = {};
@@ -1053,20 +1053,44 @@ function statusOf(m,wk){
 function allWeeks(m){ const out=[]; for(const d of S.sheets.values()) if(d.member===m && d.weeks) for(const [wk,w] of Object.entries(d.weeks)) out.push([wk,w]); return out.sort((a,b)=>a[0]<b[0]?-1:1); }
 
 // project suggestions: code -> most recent name
-let CODES = new Map();
+let CODES = new Map(), ALLCODES = new Map();
+// Project numbers removed from the suggestion list by an admin (saved with the list as codes/list.hidden). Existing timesheet rows keep them.
 function rebuildCodes(){
-  const m=new Map((S.sharedCodes||[]).map(([c,n])=>[c,{name:n, wk:''}]));
+  const m=new Map((S.sharedCodes||[]).map(([c,n])=>[c,{name:n, wk:'', uses:0, proj:false}]));
   for(const d of S.sheets.values()) if(d.weeks) for(const [wk,w] of Object.entries(d.weeks)) for(const r of (w.r||[])){
     const c=String(r[0]||'').trim().toUpperCase(); if(!/^V\d/.test(c) || !r[1]) continue;
-    const cur=m.get(c); if(!cur || wk>=cur.wk) m.set(c,{name:String(r[1]).trim(), wk});
+    const cur=m.get(c); if(!cur || wk>=cur.wk) m.set(c,{name:String(r[1]).trim(), wk, uses:(cur?cur.uses:0)+1, proj:false}); else cur.uses++;
   }
-  for(const [c,n] of (api.schedNames ? api.schedNames() : [])){ const cur=m.get(c); m.set(c,{name:n, wk:cur?cur.wk:''}); }
+  for(const [c,n] of (api.schedNames ? api.schedNames() : [])){ const cur=m.get(c); m.set(c,{name:n, wk:cur?cur.wk:'', uses:cur?cur.uses:0, proj:true}); }
+  ALLCODES=new Map(m);
+  for(const c of S.hiddenCodes) m.delete(c);
   CODES=m;
+  if(S.codesOpen && tsRoute()==='week') { const el=document.getElementById('ts-codelist'); if(el) el.outerHTML=codeListHTML(); }
   document.getElementById('ts-codes').innerHTML=[...m].sort((a,b)=>byNum(a[0],b[0])).map(([c,v])=>`<option value="${esc(c)}">${esc(v.name)}</option>`).join('');
   if(S.isAdmin) publishCodes();
 }
 let codesT, codesSent='';
-function publishCodes(){ clearTimeout(codesT); codesT=setTimeout(async()=>{ const list=[...CODES].sort((a,b)=>byNum(a[0],b[0])).map(([c,v])=>[c,v.name]); const j=JSON.stringify(list); if(j===codesSent || j===JSON.stringify(S.sharedCodes)) return; try{ await S.db.doc('codes/list').set({codes:list}); codesSent=j; }catch(e){} }, 3000); }
+const codesBody = () => ({codes:[...CODES].sort((a,b)=>byNum(a[0],b[0])).map(([c,v])=>[c,v.name]), hidden:[...S.hiddenCodes].filter(c=>ALLCODES.has(c)).sort(byNum)});   // numbers used nowhere any more are simply gone
+function publishCodes(){ clearTimeout(codesT); codesT=setTimeout(async()=>{ const body=codesBody(); const j=JSON.stringify(body); if(j===codesSent || j===JSON.stringify({codes:S.sharedCodes, hidden:[...S.hiddenCodes].sort(byNum)})) return; S.hiddenCodes=new Set(body.hidden); try{ await S.db.doc('codes/list').set(body); codesSent=j; }catch(e){} }, 3000); }
+async function setCodeHidden(code, hide){
+  if(hide) S.hiddenCodes.add(code); else S.hiddenCodes.delete(code);
+  rebuildCodes(); clearTimeout(codesT);
+  try{ const body=codesBody(); await S.db.doc('codes/list').set(body); codesSent=JSON.stringify(body); S.sharedCodes=body.codes; }
+  catch(e){ if(hide) S.hiddenCodes.delete(code); else S.hiddenCodes.add(code); rebuildCodes(); toast('Couldn’t save the project list. Check your connection and try again.'); }
+}
+function codeListHTML(){
+  const q=(S.codesQ||'').trim().toLowerCase();
+  const rows=[...ALLCODES].filter(([c,v])=>!q || c.toLowerCase().includes(q) || String(v.name).toLowerCase().includes(q)).sort((a,b)=>byNum(a[0],b[0]));
+  const shown=rows.filter(([c])=>!S.hiddenCodes.has(c)), hid=rows.filter(([c])=>S.hiddenCodes.has(c));
+  const src=v=>[v.proj?'Projects list':'', v.uses?`${v.uses} timesheet row${v.uses>1?'s':''}`:''].filter(Boolean).join(' · ')||'Saved list only';
+  const tr=([c,v],hidden)=>`<tr><td class="m"><b>${esc(c)}</b></td><td>${esc(v.name)}</td><td class="hint">${esc(src(v))}</td><td class="r"><button class="btn small ${hidden?'':'ghost'}" data-codehide="${esc(c)}" data-hide="${hidden?'0':'1'}">${hidden?'Put back':'Remove'}</button></td></tr>`;
+  return `<div class="panel" id="ts-codelist"><div class="row2" style="justify-content:space-between;align-items:center"><h3 style="margin:0">Project number suggestions</h3><button class="btn small ghost" data-add="codes">Done</button></div>
+    <p class="hint" style="margin:0">These are the project numbers offered when someone types in Project #. Remove test or old entries so they stop showing up. This doesn’t change any timesheet: rows that already use a number keep it. Removed numbers that are still on a timesheet or the Projects list can be put back; ones used nowhere are deleted.</p>
+    <input id="ts-codeq" type="search" placeholder="Find a number or name" value="${esc(S.codesQ||'')}" aria-label="Find a project number" style="max-width:320px">
+    <table class="list"><thead><tr><th>Project #</th><th>Name</th><th>Comes from</th><th></th></tr></thead><tbody>
+    ${shown.map(x=>tr(x,false)).join('') || `<tr><td colspan="4" class="hint">No matching project numbers.</td></tr>`}</tbody></table>
+    ${hid.length?`<h3 style="margin:8px 0 0">Removed (${hid.length})</h3><table class="list"><tbody>${hid.map(x=>tr(x,true)).join('')}</tbody></table>`:''}</div>`;
+}
 
 // ---------- routing ----------
 const VIEWS=['week','collect','reports','people'];
@@ -1143,8 +1167,9 @@ function renderWeek(){
   ED.rows.forEach((r,i)=>{ h += rowHTML(r,i,lk||!S.canWrite); });
   if(!ED.rows.length) h += `<tr><td colspan="11" class="empty" style="padding:28px">No time entered for this week yet. Add a row below, or copy last week’s projects.</td></tr>`;
   h += `</tbody><tfoot><tr><td class="l" colspan="3">Daily total</td>${[0,1,2,3,4].map(k=>`<td id="dt${k}"></td>`).join('')}<td class="tot" id="wt"></td><td colspan="2"></td></tr></tfoot></table>`;
-  if(!lk && S.canWrite) h += `<div class="adds"><button class="btn small primary" data-add="project">+ Project</button><button class="btn small" data-add="Admin">+ Admin</button><button class="btn small" data-add="L&L">+ Lunch &amp; Learn</button><button class="btn small" data-add="PTO">+ PTO</button><button class="btn small" data-add="Sick">+ Sick / Dr.</button><button class="btn small" data-add="Holiday">+ Holiday</button><span class="sep"></span><button class="btn small ghost" data-add="copy">Copy last week’s projects</button></div>`;
+  if(!lk && S.canWrite) h += `<div class="adds"><button class="btn small primary" data-add="project">+ Project</button><button class="btn small" data-add="Admin">+ Admin</button><button class="btn small" data-add="L&L">+ Lunch &amp; Learn</button><button class="btn small" data-add="PTO">+ PTO</button><button class="btn small" data-add="Sick">+ Sick / Dr.</button><button class="btn small" data-add="Holiday">+ Holiday</button><span class="sep"></span><button class="btn small ghost" data-add="copy">Copy last week’s projects</button>${S.isAdmin?`<button class="btn small ghost" data-add="codes" aria-pressed="${!!S.codesOpen}" title="Remove test or old project numbers from the suggestions">Project list…</button>`:''}</div>`;
   h += `</div>`;
+  if(S.isAdmin && S.codesOpen) h += codeListHTML();
   let act='';
   if(!S.canWrite) act='';
   else if(ED.s==='draft') act=`<button class="btn primary" id="submit">Submit week</button>`;
@@ -1228,6 +1253,7 @@ async function setApproval(m, wk, at){
 }
 const view = document.getElementById('tsv-week');
 view.addEventListener('input', e=>{
+  if(e.target.id==='ts-codeq'){ S.codesQ=e.target.value; const el=document.getElementById('ts-codelist'); if(el){ el.outerHTML=codeListHTML(); const i=document.getElementById('ts-codeq'); if(i){ i.focus(); i.setSelectionRange(i.value.length,i.value.length); } } return; }
   const f=e.target.dataset.f, tr=e.target.closest('tr[data-r]'); if(f==null || !tr || !ED) return;
   const i=+tr.dataset.r, r=ED.rows[i]; if(!r) return;
   if(+f>=3 && +f<=7){ const v=e.target.value.replace(',','.'); r[+f]= v===''?0:(isNaN(+v)?r[+f]:+v); e.target.parentElement.classList.toggle('has', !!(+r[+f])); tr.querySelector('[data-rt]').textContent=fmt0(rowHours(r)); updateTotals(); }
@@ -1248,8 +1274,10 @@ view.addEventListener('click', async e=>{
   if(b.dataset.jwk){ S.wk=b.dataset.jwk; render(); return; }
   if(b.dataset.jx){ S.jump=null; render(); return; }
   if(b.dataset.del!=null){ ED.rows.splice(+b.dataset.del,1); markDirty(); renderWeek(); return; }
+  if(b.dataset.codehide){ const c=b.dataset.codehide, hide=b.dataset.hide==='1'; b.disabled=true; await setCodeHidden(c, hide); toast(hide?`${c} won’t be suggested any more`:`${c} is back in the suggestions`); return; }
   if(b.dataset.add){
     const a=b.dataset.add;
+    if(a==='codes'){ S.codesOpen=!S.codesOpen; renderWeek(); if(S.codesOpen){ const p=document.getElementById('ts-codelist'); if(p) p.scrollIntoView({block:'nearest'}); } return; }
     if(a==='copy'){
       let src=null; for(let k=1;k<=8 && !src;k++){ const w=getWeek(ED.m, addDays(ED.wk,-7*k)); if(w && w.r && w.r.length) src=w; }
       if(!src){ toast('No earlier week with entries to copy from.'); return; }
@@ -1723,7 +1751,7 @@ document.getElementById('ts-sync').textContent='Connecting…';
   S.realAdmin=!!S.owner; S.isAdmin=S.realAdmin && !window.__viewAsTeam;
   const timer=setTimeout(()=>{ if(!S.loaded) document.getElementById('ts-sync').textContent='Can’t reach the saved timesheets yet. Still trying…'; },10000);
   const done=()=>{ if(!S.loaded){ S.loaded=true; clearTimeout(timer); document.getElementById('ts-sync').textContent='Live'; if(api.onRole) api.onRole(); if(tsVisible()) applyRoute(); if(api.onData) api.onData(); } };
-  db.doc('codes/list').onSnapshot(d=>{ const b=d.exists?d.data():null; S.sharedCodes=(b&&b.codes)||[]; rebuildCodes(); }, ()=>{});
+  db.doc('codes/list').onSnapshot(d=>{ const b=d.exists?d.data():null; S.sharedCodes=(b&&b.codes)||[]; S.hiddenCodes=new Set((b&&b.hidden)||[]); rebuildCodes(); }, ()=>{});
 
   // Admin data: unlinked people's timesheets, their approvals, and accounts waiting to be linked.
   let adminStarted=false, pendingIn=false, claimed=false;
