@@ -250,7 +250,13 @@
     if (!m && !t) return null;
     return { id, name: (m && m.name) || (t && t.name) || '', email: (m && m.email) || normEmail(t && t.email) };
   }
-  async function loadMembers() { const { data, error } = await sb.from('members').select('email,role,name,user_id').order('email'); if (!error) MEMBERS = data || []; return MEMBERS; }
+  let hasInitials = true;
+  async function loadMembers() {
+    let r = hasInitials ? await sb.from('members').select('email,role,name,user_id,initials').order('email') : { error: true };
+    if (r.error) { hasInitials = false; r = await sb.from('members').select('email,role,name,user_id').order('email'); }
+    if (!r.error) MEMBERS = r.data || []; return MEMBERS;
+  }
+  const autoInitials = (m) => initialsFor(teamList().find((p) => normEmail(p.email) === m.email), m.name, m.email);
   const USER = Object.freeze({
     isOwner: async () => ME.role === 'admin',
     canEdit: async () => ME.role === 'admin',
@@ -344,7 +350,8 @@
   .envmenu .who{margin:0 0 10px;line-height:1.4}.envmenu .who small{display:block;color:var(--muted,#65706b)}
   .envmenu button{display:block;width:100%;text-align:left;font:inherit;padding:8px 10px;margin:4px 0 0;border:1px solid var(--rule,#d9ddd9);background:transparent;color:inherit;cursor:pointer}
   .envmenu button:hover{background:var(--hover,#eef2ef)}
-  dialog.envdlg{border:1.5px solid var(--ink,#1d2321);background:var(--paper,#fff);color:var(--ink,#1d2321);padding:0;width:min(720px,calc(100vw - 32px));max-height:calc(100vh - 48px);font-size:13px}
+  dialog.envdlg{border:1.5px solid var(--ink,#1d2321);background:var(--paper,#fff);color:var(--ink,#1d2321);padding:0;width:min(880px,calc(100vw - 32px));max-height:calc(100vh - 48px);font-size:13px}
+  .envdlg td input[data-f=name]{width:100%;box-sizing:border-box;min-width:110px}.envdlg td:first-child{word-break:break-all}
   dialog.envdlg::backdrop{background:rgba(0,0,0,.35)}
   .envdlg .hd{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--rule,#d9ddd9)}.envdlg h2{margin:0;font-size:17px}
   .envdlg .bd{padding:14px 18px;overflow:auto;max-height:calc(100vh - 160px)}.envdlg p{color:var(--muted,#65706b);line-height:1.45}
@@ -450,9 +457,10 @@
     const d = dialog('Team access', '<p>Loading…</p>');
     const render = async (msg, err) => {
       await loadMembers();
-      d.querySelector('.bd').innerHTML = `<p>People on this list can sign in${usePassword ? ' once they also have a sign-in in Supabase (Authentication → Users)' : ' with their email'}. <b>Admins</b> see billing, fees, plans and everyone’s timesheets; <b>team members</b> see projects, checklists and proposal documents, and fill in their own timesheet.</p>
-        <table><thead><tr><th>Email</th><th>Name</th><th>Access</th><th>Signed in</th><th></th></tr></thead><tbody>
+      d.querySelector('.bd').innerHTML = `${hasInitials ? '' : '<p class="err">To edit initials here, run the one-line update in the README (step 2b) in Supabase’s SQL Editor.</p>'}<p>People on this list can sign in${usePassword ? ' once they also have a sign-in in Supabase (Authentication → Users)' : ' with their email'}. <b>Admins</b> see billing, fees, plans and everyone’s timesheets; <b>team members</b> see projects, checklists and proposal documents, and fill in their own timesheet.</p>
+        <table><thead><tr><th>Email</th><th>Name</th>${hasInitials ? '<th>Initials</th>' : ''}<th>Access</th><th>Signed in</th><th></th></tr></thead><tbody>
         ${MEMBERS.map((m) => `<tr data-e="${esc(m.email)}"><td>${esc(m.email)}</td><td><input data-f="name" value="${esc(m.name || '')}" aria-label="Name for ${esc(m.email)}"></td>
+          ${hasInitials ? `<td><input data-f="initials" value="${esc(m.initials || '')}" placeholder="${esc(autoInitials(m))}" maxlength="4" size="5" style="text-transform:uppercase" aria-label="Initials for ${esc(m.email)}" title="Leave blank to use ${esc(autoInitials(m))}"></td>` : ''}
           <td><select data-f="role" aria-label="Access for ${esc(m.email)}" ${m.email === ME.email ? 'disabled title="You can’t change your own access"' : ''}><option value="staff" ${m.role === 'staff' ? 'selected' : ''}>Team member</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Admin</option></select></td>
           <td>${m.user_id ? 'Yes' : 'Not yet'}</td><td>${m.email === ME.email ? '' : '<button data-del>Remove</button>'}</td></tr>`).join('')}
         </tbody></table>
@@ -468,7 +476,15 @@
     });
     d.addEventListener('change', async (e) => {
       const tr = e.target.closest('tr[data-e]'); if (!tr || !e.target.dataset.f) return;
-      const { error } = await sb.from('members').update({ [e.target.dataset.f]: e.target.value.trim() || null }).eq('email', tr.dataset.e);
+      const f = e.target.dataset.f; let v = e.target.value.trim();
+      if (f === 'initials') { v = v.replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 4); e.target.value = v; }
+      const { error } = await sb.from('members').update({ [f]: v || null }).eq('email', tr.dataset.e);
+      if (!error && tr.dataset.e === ME.email && (f === 'initials' || f === 'name')) {
+        if (f === 'name') ME.name = v;
+        await loadMembers(); const mine = MEMBERS.find((x) => x.email === ME.email);
+        ME.initials = (mine && mine.initials) || autoInitials({ email: ME.email, name: ME.name });
+        const btn = document.getElementById('env-account'); if (btn) btn.textContent = ME.initials;
+      }
       if (error) render(error.message, true);
     });
     d.addEventListener('click', async (e) => {
@@ -578,7 +594,8 @@
     const t = teamList().find((p) => p.uid && normEmail(p.email) === email);
     const person = t || teamList().find((p) => normEmail(p.email) === email);
     ME = { email, role: who.role, name: who.name || (person && person.name) || '', authId: session.user.id, uid: t ? t.uid : session.user.id };
-    ME.initials = initialsFor(person, ME.name, email);
+    const mine = MEMBERS.find((x) => x.email === email);
+    ME.initials = (mine && mine.initials) || initialsFor(person, ME.name, email);
     startRealtime();
     Object.assign(caps, { db: DB, user: USER, assets: ME.role === 'admin' ? ASSETS : null, downloads: DOWNLOADS, sample: CFG.claudeReadsProposals ? makeSample() : null });
     for (const k of Object.keys(caps)) if (!caps[k]) delete caps[k];
