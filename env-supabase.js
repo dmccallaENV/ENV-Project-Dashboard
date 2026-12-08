@@ -363,17 +363,43 @@
     return authEl;
   }
   function closeAuth() { if (authEl) { authEl.remove(); authEl = null; } }
-  function showSignIn(msg) {
-    const el = authScreen(`<h1>${esc(CFG.title || 'ENV Project Dashboard')}</h1><p>Sign in with your work email. We’ll email you a link; open it on this device.</p>
-      <form id="env-signin"><label for="env-email">Email</label><input id="env-email" type="email" autocomplete="email" required placeholder="you@env-va.com">
-      <button type="submit">Email me a sign-in link</button>${msg ? `<p class="err">${esc(msg)}</p>` : ''}</form>`);
+  // Sign-in: email + password (people an admin created in Supabase), and/or an emailed link (needs an email service)
+  const usePassword = CFG.signIn !== 'link', useLink = CFG.signIn === 'link' || CFG.signIn === 'both';
+  function showSignIn(msg, linkMode) {
+    const link = linkMode || !usePassword;
+    const el = authScreen(`<h1>${esc(CFG.title || 'ENV Project Dashboard')}</h1>
+      <p>${link ? 'Sign in with your work email. We’ll email you a link; open it on this device.' : 'Sign in with your work email and the password an admin gave you.'}</p>
+      <form id="env-signin"><label for="env-email">Email</label><input id="env-email" type="email" autocomplete="username" required placeholder="you@env-va.com">
+      ${link ? '' : '<label for="env-pass" style="margin-top:12px">Password</label><input id="env-pass" type="password" autocomplete="current-password" required>'}
+      <button type="submit">${link ? 'Email me a sign-in link' : 'Sign in'}</button>
+      ${usePassword && useLink ? `<button type="button" class="ghost" id="env-mode">${link ? 'Use a password instead' : 'Email me a link instead'}</button>` : ''}
+      ${msg ? `<p class="err">${esc(msg)}</p>` : ''}</form>`);
+    const mode = el.querySelector('#env-mode'); if (mode) mode.addEventListener('click', () => showSignIn('', !link));
     el.querySelector('#env-signin').addEventListener('submit', async (e) => {
       e.preventDefault(); const email = normEmail(el.querySelector('#env-email').value);
-      const btn = el.querySelector('button'); btn.disabled = true; btn.textContent = 'Sending…';
+      const btn = el.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = link ? 'Sending…' : 'Signing in…';
+      if (!link) {
+        const { data, error } = await sb.auth.signInWithPassword({ email, password: el.querySelector('#env-pass').value });
+        if (error) { showSignIn(/invalid/i.test(error.message) ? 'That email and password don’t match. Check them, or ask an admin to reset your password.' : error.message, false); return; }
+        if (data && data.session) start(data.session);
+        return;
+      }
       const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
-      if (error) { showSignIn(error.message); return; }
+      if (error) { showSignIn(error.message, true); return; }
       authScreen(`<h1>Check your email</h1><p>We sent a sign-in link to <b>${esc(email)}</b>. Open it in this browser to continue. You can close this tab.</p><button class="ghost" id="env-back">Use a different email</button>`)
-        .querySelector('#env-back').addEventListener('click', () => showSignIn());
+        .querySelector('#env-back').addEventListener('click', () => showSignIn('', true));
+    });
+  }
+  function passwordDialog() {
+    const d = dialog('Change your password', `<form id="env-pw"><p>Choose a new password for ${esc(ME.email)}. At least 8 characters.</p>
+      <div class="row"><input type="password" id="env-pw1" autocomplete="new-password" placeholder="New password" required minlength="8" aria-label="New password">
+      <input type="password" id="env-pw2" autocomplete="new-password" placeholder="Type it again" required minlength="8" aria-label="New password again">
+      <button class="pri" type="submit">Save</button></div><p id="env-pw-msg"></p></form>`);
+    d.querySelector('#env-pw').addEventListener('submit', async (e) => {
+      e.preventDefault(); const a = d.querySelector('#env-pw1').value, b = d.querySelector('#env-pw2').value, m = d.querySelector('#env-pw-msg');
+      if (a !== b) { m.className = 'err'; m.textContent = 'The two passwords don’t match.'; return; }
+      const { error } = await sb.auth.updateUser({ password: a });
+      m.className = error ? 'err' : ''; m.textContent = error ? error.message : 'Saved. Use the new password next time you sign in.';
     });
   }
   function showNotMember(email) {
@@ -393,11 +419,13 @@
       menu = document.createElement('div'); menu.className = 'envmenu';
       menu.innerHTML = `<p class="who"><b>${esc(ME.name || ME.email)}</b><small>${esc(ME.email)} · ${ME.role === 'admin' ? 'Admin' : 'Team member'}</small></p>
         ${ME.role === 'admin' ? '<button data-m="team">Team access…</button><button data-m="import">Import a claude.ai backup…</button>' : ''}
+        ${usePassword ? '<button data-m="pw">Change password…</button>' : ''}
         <button data-m="out">Sign out</button>`;
       document.body.appendChild(menu);
       menu.addEventListener('click', (ev) => { const m = ev.target.closest('[data-m]'); if (!m) return; close();
         if (m.dataset.m === 'out') sb.auth.signOut().then(() => location.reload());
         if (m.dataset.m === 'team') teamDialog();
+        if (m.dataset.m === 'pw') passwordDialog();
         if (m.dataset.m === 'import') importDialog(); });
     });
     document.addEventListener('click', (e) => { if (menu && !menu.contains(e.target)) close(); });
@@ -414,7 +442,7 @@
     const d = dialog('Team access', '<p>Loading…</p>');
     const render = async (msg, err) => {
       await loadMembers();
-      d.querySelector('.bd').innerHTML = `<p>People on this list can sign in with their email. <b>Admins</b> see billing, fees, plans and everyone’s timesheets; <b>team members</b> see projects, checklists and proposal documents, and fill in their own timesheet.</p>
+      d.querySelector('.bd').innerHTML = `<p>People on this list can sign in${usePassword ? ' once they also have a sign-in in Supabase (Authentication → Users)' : ' with their email'}. <b>Admins</b> see billing, fees, plans and everyone’s timesheets; <b>team members</b> see projects, checklists and proposal documents, and fill in their own timesheet.</p>
         <table><thead><tr><th>Email</th><th>Name</th><th>Access</th><th>Signed in</th><th></th></tr></thead><tbody>
         ${MEMBERS.map((m) => `<tr data-e="${esc(m.email)}"><td>${esc(m.email)}</td><td><input data-f="name" value="${esc(m.name || '')}" aria-label="Name for ${esc(m.email)}"></td>
           <td><select data-f="role" aria-label="Access for ${esc(m.email)}" ${m.email === ME.email ? 'disabled title="You can’t change your own access"' : ''}><option value="staff" ${m.role === 'staff' ? 'selected' : ''}>Team member</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Admin</option></select></td>
@@ -428,7 +456,7 @@
       if (e.target.id !== 'env-add') return; e.preventDefault();
       const email = normEmail(d.querySelector('#env-add-email').value), name = d.querySelector('#env-add-name').value.trim(), role = d.querySelector('#env-add-role').value;
       const { error } = await sb.from('members').upsert({ email, name: name || null, role }, { onConflict: 'email' });
-      render(error ? error.message : `Added ${email}. They can sign in now.`, !!error);
+      render(error ? error.message : (usePassword ? `Added ${email}. Now create their sign-in in Supabase (Authentication → Users → Add user, tick Auto Confirm) and give them the password.` : `Added ${email}. They can sign in now.`), !!error);
     });
     d.addEventListener('change', async (e) => {
       const tr = e.target.closest('tr[data-e]'); if (!tr || !e.target.dataset.f) return;
@@ -502,7 +530,7 @@
   async function boot() {
     addCss();
     if (!window.supabase || !CFG.supabaseUrl || !CFG.supabaseAnonKey || /YOUR-/.test(CFG.supabaseUrl + CFG.supabaseAnonKey)) {
-      authScreen(`<h1>Almost there</h1><p>Open <b>config.js</b> and fill in your Supabase project URL and anon key (Supabase → Project Settings → API). See the README for the steps.</p>`);
+      authScreen(`<h1>Almost there</h1><p>Open <b>config.js</b> and fill in your Supabase Project URL and Publishable key (in Supabase, click Connect at the top of your project). See the README for the steps.</p>`);
       return;
     }
     sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
