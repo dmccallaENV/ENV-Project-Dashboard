@@ -80,6 +80,7 @@
     else cache.set(path, { data: clone(data), version: version || 0, pending: !!pending });   // not frozen: the dashboard edits rows it has read, as it could on claude.ai
   }
   function notify(path) {
+    if (path === 'people/team' && ME) setTimeout(refreshButton, 0);
     const ls = docWatch.get(path); if (ls) for (const l of [...ls]) l.fire();
     const cs = collWatch.get(collOf(path)); if (cs) for (const l of [...cs]) l.fire();
   }
@@ -256,7 +257,11 @@
     if (r.error) { hasInitials = false; r = await sb.from('members').select('email,role,name,user_id').order('email'); }
     if (!r.error) MEMBERS = r.data || []; return MEMBERS;
   }
-  const autoInitials = (m) => initialsFor(teamList().find((p) => normEmail(p.email) === m.email), m.name, m.email);
+  const personOf = (email) => teamList().find((p) => normEmail(p.email) === normEmail(email));
+  const autoInitials = (m) => initialsFor(personOf(m.email), m.name, m.email);
+  // what the account button shows: the People initials when the person is on Timesheets → People, else the admin's choice, else from the name
+  const shownInitials = (m) => { const p = personOf(m.email); return (p && /^[A-Za-z]{1,4}$/.test(String(p.member || ''))) ? String(p.member).toUpperCase() : (m.initials || initialsFor(null, m.name, m.email)); };
+  const tsa = () => { try { return typeof TSA !== 'undefined' && TSA && TSA.renamePerson ? TSA : null; } catch (e) { return null; } };
   const USER = Object.freeze({
     isOwner: async () => ME.role === 'admin',
     canEdit: async () => ME.role === 'admin',
@@ -421,6 +426,11 @@
     if (words.length) return words.map((w) => w[0].toUpperCase()).join('').slice(0, 4);
     return (String(email || '?')[0] || '?').toUpperCase();
   }
+  function refreshButton() {
+    const mine = MEMBERS.find((x) => x.email === ME.email);
+    ME.initials = shownInitials({ email: ME.email, name: ME.name, initials: mine && mine.initials });
+    const btn = document.getElementById('env-account'); if (btn) btn.textContent = ME.initials;
+  }
   function accountButton() {
     const host = document.querySelector('.topright') || document.body;
     const b = document.createElement('button'); b.className = 'btn small'; b.id = 'env-account'; b.type = 'button';
@@ -460,7 +470,7 @@
       d.querySelector('.bd').innerHTML = `${hasInitials ? '' : '<p class="err">To edit initials here, run the one-line update in the README (step 2b) in Supabase’s SQL Editor.</p>'}<p>People on this list can sign in${usePassword ? ' once they also have a sign-in in Supabase (Authentication → Users)' : ' with their email'}. <b>Admins</b> see billing, fees, plans and everyone’s timesheets; <b>team members</b> see projects, checklists and proposal documents, and fill in their own timesheet.</p>
         <table><thead><tr><th>Email</th><th>Name</th>${hasInitials ? '<th>Initials</th>' : ''}<th>Access</th><th>Signed in</th><th></th></tr></thead><tbody>
         ${MEMBERS.map((m) => `<tr data-e="${esc(m.email)}"><td>${esc(m.email)}</td><td><input data-f="name" value="${esc(m.name || '')}" aria-label="Name for ${esc(m.email)}"></td>
-          ${hasInitials ? `<td><input data-f="initials" value="${esc(m.initials || '')}" placeholder="${esc(autoInitials(m))}" maxlength="4" size="5" style="text-transform:uppercase" aria-label="Initials for ${esc(m.email)}" title="Leave blank to use ${esc(autoInitials(m))}"></td>` : ''}
+          ${hasInitials ? `<td><input data-f="initials" value="${esc(personOf(m.email) ? personOf(m.email).member : (m.initials || ''))}" placeholder="${esc(autoInitials(m))}" maxlength="4" size="5" style="text-transform:uppercase" aria-label="Initials for ${esc(m.email)}" title="${personOf(m.email) ? 'Changes their initials everywhere, timesheets included' : `Leave blank to use ${esc(autoInitials(m))}`}"></td>` : ''}
           <td><select data-f="role" aria-label="Access for ${esc(m.email)}" ${m.email === ME.email ? 'disabled title="You can’t change your own access"' : ''}><option value="staff" ${m.role === 'staff' ? 'selected' : ''}>Team member</option><option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Admin</option></select></td>
           <td>${m.user_id ? 'Yes' : 'Not yet'}</td><td>${m.email === ME.email ? '' : '<button data-del>Remove</button>'}</td></tr>`).join('')}
         </tbody></table>
@@ -478,11 +488,25 @@
       const tr = e.target.closest('tr[data-e]'); if (!tr || !e.target.dataset.f) return;
       const f = e.target.dataset.f; let v = e.target.value.trim();
       if (f === 'initials') { v = v.replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 4); e.target.value = v; }
+      const ppl = f === 'initials' ? personOf(tr.dataset.e) : null;
+      if (ppl) {
+        if (!v) { e.target.value = ppl.member; return; }
+        if (v === ppl.member) return;
+        const T = tsa(); if (!T) { render('Open the Timesheets tab once, then try again.', true); return; }
+        e.target.disabled = true;
+        try {
+          const old = ppl.member; await T.renamePerson(old, v);
+          await sb.from('members').update({ initials: null }).eq('email', tr.dataset.e);
+          if (tr.dataset.e === ME.email) { ME.initials = v; const btn = document.getElementById('env-account'); if (btn) btn.textContent = v; }
+          render(`Changed ${old} to ${v} everywhere: timesheets, approvals, billing rates and the team list.`);
+        } catch (err) { render(err.message || 'Couldn’t change the initials.', true); }
+        return;
+      }
       const { error } = await sb.from('members').update({ [f]: v || null }).eq('email', tr.dataset.e);
       if (!error && tr.dataset.e === ME.email && (f === 'initials' || f === 'name')) {
         if (f === 'name') ME.name = v;
         await loadMembers(); const mine = MEMBERS.find((x) => x.email === ME.email);
-        ME.initials = (mine && mine.initials) || autoInitials({ email: ME.email, name: ME.name });
+        ME.initials = shownInitials({ email: ME.email, name: ME.name, initials: mine && mine.initials });
         const btn = document.getElementById('env-account'); if (btn) btn.textContent = ME.initials;
       }
       if (error) render(error.message, true);
@@ -595,7 +619,7 @@
     const person = t || teamList().find((p) => normEmail(p.email) === email);
     ME = { email, role: who.role, name: who.name || (person && person.name) || '', authId: session.user.id, uid: t ? t.uid : session.user.id };
     const mine = MEMBERS.find((x) => x.email === email);
-    ME.initials = (mine && mine.initials) || initialsFor(person, ME.name, email);
+    ME.initials = shownInitials({ email, name: ME.name, initials: mine && mine.initials });
     startRealtime();
     Object.assign(caps, { db: DB, user: USER, assets: ME.role === 'admin' ? ASSETS : null, downloads: DOWNLOADS, sample: CFG.claudeReadsProposals ? makeSample() : null });
     for (const k of Object.keys(caps)) if (!caps[k]) delete caps[k];

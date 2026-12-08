@@ -1477,7 +1477,10 @@ function renderPeople(){
         : p.email ? `<button class="btn small" data-link="${esc(p.member)}">Link</button>` : `<span class="pill none">No email</span>`;
       if(S.uid && !S.team.some(x=>x.uid===S.uid)) acc += ` <button class="btn small ghost" data-melink="${esc(p.member)}" title="Link this name to the account you’re signed in with now">This is me</button>`;
     }
-    h+=`<tr class="${off?'off':''}" data-p="${esc(p.member)}"><td class="m"><b>${esc(p.member)}</b></td>
+    const ren = RENAMING===p.member;
+    h+=`<tr class="${off?'off':''}" data-p="${esc(p.member)}"><td class="m" style="white-space:nowrap">${ren
+      ? `<input data-renin value="${esc(p.member)}" maxlength="4" style="width:64px;text-transform:uppercase" aria-label="New initials for ${esc(p.name)}"> <button class="btn small" data-rensave="${esc(p.member)}">Save</button> <button class="btn small ghost" data-rencancel>Cancel</button>`
+      : `<b>${esc(p.member)}</b> <button class="btn small ghost" data-ren="${esc(p.member)}" title="Change ${esc(p.name)}’s initials everywhere they’re used">Change</button>`}</td>
       <td><input data-pf="name" value="${esc(p.name)}" aria-label="Name"></td>
       <td><input type="email" data-pf="email" value="${esc(p.email||'')}" placeholder="name@env-va.com" aria-label="Email for ${esc(p.name)}" style="min-width:190px"></td>
       <td style="white-space:nowrap">${acc}</td>
@@ -1505,7 +1508,7 @@ function renderPeople(){
   h+=`<details class="about"><summary>About access and PTO</summary><p>The Admin box decides what each person sees on this page: admins get every tab and everyone’s timesheets, and everyone else gets only their own week. It hides the other timesheets on screen but doesn’t lock the saved data, so someone with technical skill and access to this page could still read them. You, as the page owner, are always an admin; anyone else, including people with Can edit access, needs the Admin box ticked. Billing, Schedule and Hours vs billing show only for admins who also have Can edit access. For them it hides those tabs rather than locking the data: anyone with Can edit can still reach the saved billing data or change the page. People with Contributor access can’t read billing data at all. Linking matches the email to a Claude account in your organization. If a lookup finds nothing, share the page with that email; when they open it, they’re linked automatically on your next visit. Unlinking moves that person’s timesheets back to admin-only until they’re linked again. Deactivate hides a person from Collection and the timesheet list but keeps their timesheets, and Reactivate brings them back. Delete removes the person and all of their timesheets for good, and their hours drop out of Reports; it can’t be undone, so download their .xlsx from Reports first if you may need it. PTO used counts PTO and vacation rows, divided by 8; holidays and sick time don’t reduce it.</p></details>`;
   el.innerHTML=h;
 }
-let teamT; const dirtyPeople=new Set();
+let teamT; const dirtyPeople=new Set(); let RENAMING='';
 async function saveTeam(){
   if(!S.db) return;
   try{ await S.db.doc('people/team').set({members:S.team});
@@ -1519,6 +1522,23 @@ document.getElementById('tsv-people').addEventListener('input', e=>{
   const p=person(tr.dataset.p); if(!p) return; p[f] = f==='pto' ? (+e.target.value||0) : f==='email' ? e.target.value.trim() : e.target.value;
   if(f==='email'){ delete LINK[p.member]; }
   dirtyPeople.add(p.member); clearTimeout(teamT); teamT=setTimeout(saveTeam, 700);
+});
+async function doRename(m, next){
+  try{ const was=m; const now=await renamePerson(m, next); RENAMING='';
+    if(now!==was) toast(`Changed ${was} to ${now} on timesheets, approvals, billing rates and the team list. Timesheet files named …_${was}.xlsx will need ${now} in their name, or choose the person when importing.`);
+  }catch(err){ toast(err.message||'Couldn’t change the initials. Try again.'); }
+  renderPeople();
+}
+document.getElementById('tsv-people').addEventListener('click', e=>{
+  const b=e.target.closest('[data-ren],[data-rensave],[data-rencancel]'); if(!b) return;
+  if(b.dataset.ren){ RENAMING=b.dataset.ren; renderPeople(); const i=document.querySelector('#tsv-people [data-renin]'); if(i){ i.focus(); i.select(); } return; }
+  if(b.hasAttribute('data-rencancel')){ RENAMING=''; renderPeople(); return; }
+  if(b.dataset.rensave){ const i=b.closest('td').querySelector('[data-renin]'); b.disabled=true; doRename(b.dataset.rensave, i?i.value:''); }
+});
+document.getElementById('tsv-people').addEventListener('keydown', e=>{
+  if(!e.target.matches('[data-renin]')) return;
+  if(e.key==='Enter'){ e.preventDefault(); doRename(RENAMING, e.target.value); }
+  if(e.key==='Escape'){ RENAMING=''; renderPeople(); }
 });
 document.getElementById('tsv-people').addEventListener('change', async e=>{
   const t=e.target;
@@ -1586,6 +1606,37 @@ async function linkPerson(m, uid){
   }catch(e){ LINK[m]={state:'notfound',hits:[]}; toast('Couldn’t finish linking. Check your connection and try again.'); }
   if(tsRoute()==='people') renderPeople();
 }
+// Change someone's initials everywhere they're stored: the team list, billing rates, their profile, timesheets and approvals.
+// Unlinked people's records are named after their initials (pending/JK_2026, approvals/m_JK), so those move to new names.
+async function renamePerson(m, next){
+  next=String(next||'').replace(/[^A-Za-z]/g,'').toUpperCase().slice(0,4);
+  const p=person(m); if(!p) throw new Error('That person isn’t on the team list.');
+  if(!next) throw new Error('Initials need at least one letter.');
+  if(next===m) return m;
+  const clash=S.team.find(x=>x.member===next); if(clash) throw new Error(`${next} is already used by ${clash.name}.`);
+  const db=S.db; clearTimeout(teamT); await saveTeam();
+  if(ED && ED.dirty && ED.m===m) throw new Error('Save or close the open timesheet first.');
+  const years=[...new Set([...S.sheets.values()].filter(d=>d.member===m).map(d=>String(d.year)))];
+  for(const y of years){ const d=S.sheets.get(sKey(m,y)); if(!d) continue;
+    const from=sheetPath(m,y), to=p.uid?from:`pending/${next}_${y}`;
+    await db.doc(to).set({member:next, year:+y, weeks:d.weeks||{}}); S.exists.add(to);
+    if(to!==from){ await db.doc(from).delete(); S.exists.delete(from); }
+    S.sheets.delete(sKey(m,y)); S.sheets.set(sKey(next,y), {...d, member:next}); }
+  const a=S.appr.get(m), fa=apprPath(m), ta=p.uid?fa:`approvals/m_${next}`;
+  if(a || S.exists.has(fa)){ await db.doc(ta).set({member:next, weeks:(a&&a.weeks)||{}}); S.exists.add(ta);
+    if(ta!==fa){ await db.doc(fa).delete(); S.exists.delete(fa); } S.appr.delete(m); S.appr.set(next, {...(a||{}), member:next}); }
+  // the team list may have been refreshed while the records above were saving, so change the current copy
+  S.team=S.team.map(x=>x.member===m?{...x, member:next}:x); dirtyPeople.delete(m);
+  const np=person(next);
+  await db.doc('people/team').set({members:S.team});
+  if(np && np.uid){ await db.doc(`sheets/${np.uid}`).set(profileOf(np)); unsubscribePerson(np.uid); subscribePerson(np); }
+  if(LINK[m]){ LINK[next]=LINK[m]; delete LINK[m]; }
+  if(S.who===m) S.who=next; if(S.rep.person===m) S.rep.person=next; if(ED && ED.m===m) ED.m=next; if(S.me===m) S.me=next;
+  try{ const r=await db.doc('timesheet/team').get(); const b=r.exists?r.data():null;    // billing rates (admins only)
+    if(b && Array.isArray(b.members) && b.members.some(x=>x.member===m)) await db.doc('timesheet/team').set({...b, members:b.members.map(x=>x.member===m?{...x, member:next}:x)}); }catch(e){}
+  dataChanged();
+  return next;
+}
 // Permanently remove a person: their timesheets, approvals, account link and their row on the team list.
 async function deletePerson(m){
   const p=person(m); if(!p) return; const uid=p.uid, name=p.name;
@@ -1628,9 +1679,10 @@ function subscribePerson(p){
   const uid=p.uid, m=p.member;
   const u1=S.db.collection(`sheets/${uid}/years`).onSnapshot(snap=>{ applySheetDocs(m, snap.docs, id=>`sheets/${uid}/years/${id}`); dataChanged(); }, ()=>{});
   const u2=S.db.doc(`approvals/${uid}`).onSnapshot(d=>{ const b=d.exists?d.data():null; if(b){ S.exists.add(`approvals/${uid}`); S.appr.set(m,b); } dataChanged(); }, ()=>{});
-  subs.set(uid,[u1,u2]);
+  subs.set(uid,[u1,u2]); subMember.set(uid,m);
 }
-function unsubscribePerson(uid){ for(const u of (subs.get(uid)||[])) try{ u(); }catch(e){} subs.delete(uid); }
+const subMember=new Map();
+function unsubscribePerson(uid){ for(const u of (subs.get(uid)||[])) try{ u(); }catch(e){} subs.delete(uid); subMember.delete(uid); }
 let changeT;
 function dataChanged(){
   clearTimeout(changeT); changeT=setTimeout(()=>{
@@ -1699,6 +1751,11 @@ document.getElementById('ts-sync').textContent='Connecting…';
       const local=new Map(S.team.map(p=>[p.member,p]));
       S.team=b.members.map(x=> dirtyPeople.has(x.member) && local.get(x.member) ? local.get(x.member) : {...x});
     }
+    // someone's initials were changed (here or in another tab): move what this tab holds under the new initials
+    for(const p of S.team) if(p.uid && subMember.has(p.uid) && subMember.get(p.uid)!==p.member){ const old=subMember.get(p.uid);
+      for(const k of [...S.sheets.keys()]) if(k.startsWith(old+'|')) S.sheets.delete(k); S.appr.delete(old);
+      if(S.who===old) S.who=p.member; if(S.rep.person===old) S.rep.person=p.member;
+      unsubscribePerson(p.uid); subscribePerson(p); }
     const me=S.uid ? S.team.find(p=>p.uid===S.uid) : null;
     S.me = me ? me.member : '';
     const was=S.isAdmin;
@@ -1720,7 +1777,7 @@ addEventListener('beforeunload', ()=>{ if(ED && ED.dirty) flushSave(); });
 // open from elsewhere on the page: one person's week (with a list of related weeks), or the monthly report
 api.openWeek=(m, wk, jump)=>{ S.who=m; S.wk=wk; S.jump=jump||null; ED=null; go('week'); };
 api.openReport=(range, person)=>{ S.rep.range=range; S.rep.person=person||''; go('reports'); };
-Object.assign(api, {refreshCodes:()=>rebuildCodes(), S, allWeeks, person, pname, activeTeam, kindOf, rowHours, applyRoute, putWeeks, toast, addDays, mondayOf, renderMeta});
+Object.assign(api, {renamePerson, refreshCodes:()=>rebuildCodes(), S, allWeeks, person, pname, activeTeam, kindOf, rowHours, applyRoute, putWeeks, toast, addDays, mondayOf, renderMeta});
 return api;
 })();
 
