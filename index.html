@@ -723,6 +723,7 @@ textarea.cke-in{resize:vertical}
 body.rolewait .tabs a:not(#tab-timesheets){visibility:hidden}
 body.staff .tabs a:not(#tab-timesheets):not(#tab-projects){display:none}
 body.staff #ov-new{display:none}
+details.people-off{margin:4px 0 0}details.people-off>summary{cursor:pointer;padding:10px 4px;font-size:13.5px}details.people-off>summary .hint{margin-left:6px}details.people-off[open]>summary{margin-bottom:6px}
 #viewas{display:none}body.can-preview #viewas{display:inline-flex}
 body.viewas #viewas{background:var(--accent);border-color:var(--accent);color:var(--paper)}
 body.viewas .page::before,body.viewas main::before{content:none}
@@ -1489,11 +1490,14 @@ function renderPeople(){
   const y=todayISO().slice(0,4);
   const all=[...S.team].sort((a,b)=>(a.active===false)-(b.active===false) || a.name.localeCompare(b.name));
   const linkedN=S.team.filter(p=>p.uid && p.active!==false).length, act=activeTeam().length;
+  const peopleHead=`<table class="list"><thead><tr><th>Initials</th><th>Name</th><th>Email</th><th>Access</th><th title="Admins see everyone’s timesheets, Collection, Reports and People">Admin</th><th>Role</th><th>Starts</th><th class="r">PTO days</th><th class="r">PTO used</th><th class="r">PTO left</th><th class="r">Hours ${y}</th><th></th></tr></thead><tbody>`;
   let h=`<div class="sheethead"><div class="ft"><span>People &amp; access</span><b>Team, email access &amp; PTO ${y}</b></div><span class="pill ${linkedN===act?'submitted':'draft'}">${linkedN} of ${act} linked</span></div>
   <div class="panel"><p style="margin:0">Tick <b>Admin</b> for anyone who should see everyone’s timesheets, Collection, Reports and this list. Everyone else sees only their own timesheet. Admins who also have Can edit access in Share see the Billing, Schedule and Hours vs billing tabs. Their email links their Claude account to their name here. You, as the page owner, are always an admin.</p>
   <p class="hint" style="margin:0">To add someone: put their work email below and share the page with that same email. Until they’re linked, only admins see their timesheet. The Admin box controls what the page shows; the saved data itself isn’t locked per person.</p></div>
-  <div class="box"><table class="list"><thead><tr><th>Initials</th><th>Name</th><th>Email</th><th>Access</th><th title="Admins see everyone’s timesheets, Collection, Reports and People">Admin</th><th>Role</th><th>Starts</th><th class="r">PTO days</th><th class="r">PTO used</th><th class="r">PTO left</th><th class="r">Hours ${y}</th><th></th></tr></thead><tbody>`;
+  <div class="box">${peopleHead}`;
+  const onRows=[], offRows=[];
   for(const p of all){
+    const rowStart=h.length;
     const pt=ptoFor(p.member,y); const hrs=entries(`${y}-01-01`,todayISO(),p.member).reduce((s,e)=>s+e[5],0);
     const off=p.active===false, L=LINK[p.member]||{};
     let acc;
@@ -1518,8 +1522,12 @@ function renderPeople(){
       <td class="r"><input class="n" data-pf="pto" inputmode="decimal" value="${esc(p.pto??15)}" aria-label="PTO days per year"></td>
       <td class="r m">${fmt0(pt.usedDays)} d</td><td class="r m" style="${pt.allow-pt.usedDays<0?'color:var(--danger);font-weight:600':''}">${fmt0(pt.allow-pt.usedDays)} d</td><td class="r m">${fmt0(hrs)}</td>
       <td class="r" style="white-space:nowrap"><button class="btn small ghost" data-act="${off?'on':'off'}" title="${off?'Show them in Collection again':'Hide them from Collection and the timesheet list; keeps their timesheets'}">${off?'Reactivate':'Deactivate'}</button> <button class="btn small ghost" data-delp="${esc(p.member)}" style="color:var(--danger);border-color:var(--danger)" title="Permanently delete this person and all their timesheets">Delete</button></td></tr>`;
+    (off?offRows:onRows).push(h.slice(rowStart)); h=h.slice(0,rowStart);
   }
-  h+=`</tbody></table></div>`;
+  h+=(onRows.join('') || `<tr><td colspan="12" class="hint">No active people.</td></tr>`)+`</tbody></table></div>`;
+  // deactivated people: their own list, collapsed unless opened (remembered in this browser)
+  if(offRows.length) h+=`<details class="people-off" id="people-off" ${S.offOpen?'open':''}><summary><b>Deactivated</b> <span class="hint">${offRows.length} ${offRows.length>1?'people':'person'} · hidden from Collection and the timesheet list; their timesheets are kept</span></summary>
+    <div class="box">${peopleHead}${offRows.join('')}</tbody></table></div></details>`;
   const nf=all.filter(p=>(LINK[p.member]||{}).state==='notfound');
   if(nf.length) h+=`<div class="banner"><span><b>${esc(nf.map(p=>p.name.split(' ')[0]).join(', '))}: not found.</b> The lookup only finds Claude accounts in your organization, so use their <b>@env-va.com</b> work email, not a personal address like Gmail. People outside the organization can only view the page, so they couldn’t save a timesheet anyway. If the email is right, share the page with them at the level that lets them save what they enter (Contributor; Can view and Commenter can’t save a timesheet). When they open it, they’ll show up below to pick.</span></div>`;
   const linkedIds=new Set(S.team.map(p=>p.uid).filter(Boolean));
@@ -1537,6 +1545,8 @@ function renderPeople(){
   el.innerHTML=h;
 }
 let teamT; const dirtyPeople=new Set(); let RENAMING='';
+try{ S.offOpen = localStorage.getItem('env.peopleOffOpen')==='1'; }catch(e){ S.offOpen=false; }
+document.getElementById('tsv-people').addEventListener('toggle', e=>{ if(e.target.id!=='people-off') return; S.offOpen=e.target.open; try{ localStorage.setItem('env.peopleOffOpen', S.offOpen?'1':'0'); }catch(err){} }, true);
 async function saveTeam(){
   if(!S.db) return;
   try{ await S.db.doc('people/team').set({members:S.team});
