@@ -406,10 +406,18 @@
     authScreen(`<h1>Not on the team list yet</h1><p><b>${esc(email)}</b> is signed in, but it isn’t on this dashboard’s team list. Ask an admin to add it under Account → Team access, then reload this page.</p><button class="ghost" id="env-out">Sign out</button>`)
       .querySelector('#env-out').addEventListener('click', () => sb.auth.signOut().then(() => location.reload()));
   }
+  // Initials for the account button: the person's code on Timesheets → People (e.g. DBM), else every initial of their name, else their email
+  function initialsFor(person, name, email) {
+    const code = String((person && person.member) || '').trim();
+    if (/^[A-Za-z]{1,4}$/.test(code)) return code.toUpperCase();
+    const words = String(name || '').replace(/[^A-Za-z\s'-]/g, ' ').split(/[\s-]+/).filter(Boolean);
+    if (words.length) return words.map((w) => w[0].toUpperCase()).join('').slice(0, 4);
+    return (String(email || '?')[0] || '?').toUpperCase();
+  }
   function accountButton() {
     const host = document.querySelector('.topright') || document.body;
     const b = document.createElement('button'); b.className = 'btn small'; b.id = 'env-account'; b.type = 'button';
-    b.textContent = (ME.name || ME.email).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+    b.textContent = ME.initials;
     b.title = `Account: ${ME.email}`; b.setAttribute('aria-label', `Account: ${ME.email}`); b.style.minWidth = '34px';
     host.appendChild(b);
     let menu = null;
@@ -533,10 +541,27 @@
       authScreen(`<h1>Almost there</h1><p>Open <b>config.js</b> and fill in your Supabase Project URL and Publishable key (in Supabase, click Connect at the top of your project). See the README for the steps.</p>`);
       return;
     }
+    // what an emailed link brought back (read before the client tidies the address bar)
+    const back = new URLSearchParams(location.search + '&' + location.hash.replace(/^#/, ''));
+    const cameFromLink = back.has('code') || back.has('error_description') || back.has('error_code');
+    const linkError = back.get('error_description') || '';
     sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey, { auth: { flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } });
     sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && ME) location.reload(); });
-    const { data: { session } } = await sb.auth.getSession();
-    if (!session) { showSignIn(); sb.auth.onAuthStateChange((ev, s) => { if (s && ev === 'SIGNED_IN' && !ME) start(s); }); return; }
+    const { data: { session }, error: sessErr } = await sb.auth.getSession();
+    if (cameFromLink) { history.replaceState(null, '', location.pathname); }
+    if (!session) {
+      let msg = '';
+      if (cameFromLink) {
+        const why = linkError || (sessErr && sessErr.message) || '';
+        msg = /expired|invalid|otp/i.test(why)
+          ? 'That sign-in link has expired or was already used. Work email systems sometimes open links to scan them, which uses them up. Request a new link and open it straight away, or ask an admin to set you up with a password.'
+          : 'That sign-in link didn’t work here. Open the link in the same browser you requested it from (not your email app’s own viewer or another device), or ask an admin to set you up with a password.'
+            + (why ? ` (Supabase said: ${why})` : '');
+      }
+      showSignIn(msg, cameFromLink && useLink ? true : undefined);
+      sb.auth.onAuthStateChange((ev, s) => { if (s && ev === 'SIGNED_IN' && !ME) start(s); });
+      return;
+    }
     start(session);
   }
   let starting = false;
@@ -551,7 +576,9 @@
     // keep the same identity the claude.ai version used, so each person's timesheets stay theirs
     const email = normEmail(who.email);
     const t = teamList().find((p) => p.uid && normEmail(p.email) === email);
-    ME = { email, role: who.role, name: who.name || (t && t.name) || '', authId: session.user.id, uid: t ? t.uid : session.user.id };
+    const person = t || teamList().find((p) => normEmail(p.email) === email);
+    ME = { email, role: who.role, name: who.name || (person && person.name) || '', authId: session.user.id, uid: t ? t.uid : session.user.id };
+    ME.initials = initialsFor(person, ME.name, email);
     startRealtime();
     Object.assign(caps, { db: DB, user: USER, assets: ME.role === 'admin' ? ASSETS : null, downloads: DOWNLOADS, sample: CFG.claudeReadsProposals ? makeSample() : null });
     for (const k of Object.keys(caps)) if (!caps[k]) delete caps[k];
