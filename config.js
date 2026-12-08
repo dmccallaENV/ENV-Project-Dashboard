@@ -4,8 +4,8 @@
 // This key is meant to be public: what each person can see is enforced in the
 // database (schema.sql), not by keeping this key secret. Never put a secret key (sb_secret_...) or the service_role key here.
 window.ENV_CONFIG = {
-  supabaseUrl: 'https://YOUR-PROJECT.supabase.co',
-  supabaseAnonKey: 'YOUR-PUBLISHABLE-KEY',   // sb_publishable_...
+  supabaseUrl: 'https://vcutctrxveurjfhneagy.supabase.co',
+  supabaseAnonKey: 'sb_publishable_sE_PigYDN7X-TqsvXaYXYg_dwqhyylR',   // sb_publishable_...
 
   // Reading fees from proposal PDFs uses Claude through a Supabase Edge Function
   // (supabase/functions/claude). Leave false until that function is deployed.
