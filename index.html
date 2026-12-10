@@ -3453,10 +3453,15 @@ function btFilter(){
   document.getElementById('bt-count').textContent = filt ? (shown?`Showing ${shown} of ${list.length}`:'No lines match') : `${list.length} lines`;
 }
 let btSel=null;   // {month, ids:Set, arm}: lines ticked for deleting together
+const btHasBilling = r => !!(btMoney(r.invoice)||btMoney(r.markup)||btMoney(r.consultant));   // any amount this month
 function btSelBar(){
   if(!btSel) return '';
-  const n=btSel.ids.size;
-  return `<div class="bt-selbar"><b>${n} line${n===1?'':'s'} selected</b><button class="btn small ${btSel.arm?'danger':''}" data-btsel="del" ${n?'':'disabled'}>${btSel.arm?`Click again to delete ${n} line${n===1?'':'s'}`:`Delete ${n||''} selected`}</button><button class="btn small" data-btsel="none" ${n?'':'disabled'}>Clear</button><button class="btn small" data-btsel="done">Done</button><span class="hint">Removes the ticked lines from ${esc(btLabel(bt.month))} only. Other months and the projects aren’t changed.</span></div>`;
+  const n=btSel.ids.size, rows=btRows(bt.month)||[];
+  const nh=rows.filter(r=>r.hold).length, nz=rows.filter(r=>!btHasBilling(r)).length;
+  const hid=[...document.querySelectorAll('#bt-body tbody tr[hidden][data-id]')].filter(tr=>btSel.ids.has(tr.dataset.id)).length;
+  return `<div class="bt-selbar"><b>${n} line${n===1?'':'s'} selected${hid?` <span class="hint">(${hid} hidden by your filters)</span>`:''}</b>
+    <button class="btn small" data-btsel="pickhold" ${nh?'':'disabled'} title="Tick every line on hold this month">Select on hold (${nh})</button>
+    <button class="btn small" data-btsel="pickzero" ${nz?'':'disabled'} title="Tick every line with no invoice, markup or consultant amount this month">Select no billing (${nz})</button><button class="btn small ${btSel.arm?'danger':''}" data-btsel="del" ${n?'':'disabled'}>${btSel.arm?`Click again to delete ${n} line${n===1?'':'s'}`:`Delete ${n||''} selected`}</button><button class="btn small" data-btsel="none" ${n?'':'disabled'}>Clear</button><button class="btn small" data-btsel="done">Done</button><span class="hint">Removes the ticked lines from ${esc(btLabel(bt.month))} only. Other months and the projects aren’t changed.</span></div>`;
 }
 function btSelRefresh(){ const bar=document.querySelector('#bt-body .bt-selbar'); if(bar) bar.outerHTML=btSelBar(); const all=document.querySelector('#bt-body [data-selall]'); if(all){ const vis=[...document.querySelectorAll('#bt-body tbody tr:not([hidden])')]; const k=vis.filter(tr=>btSel.ids.has(tr.dataset.id)).length; all.checked=!!vis.length && k===vis.length; all.indeterminate=k>0 && k<vis.length; } }
 document.getElementById('bt-selbtn').addEventListener('click',()=>{ btSel = btSel ? null : {month:bt.month, ids:new Set(), arm:false}; renderBilling(); });
@@ -3466,6 +3471,11 @@ document.getElementById('bt-body').addEventListener('change',e=>{ if(!btSel) ret
 });
 document.getElementById('bt-body').addEventListener('click',e=>{ const b=e.target.closest('[data-btsel]'); if(!b || !btSel) return; const a=b.dataset.btsel;
   if(a==='done'){ btSel=null; renderBilling(); }
+  else if(a==='pickhold' || a==='pickzero'){
+    const want=r=> a==='pickhold' ? !!r.hold : !btHasBilling(r);
+    for(const r of (btRows(bt.month)||[])) if(want(r)) btSel.ids.add(r.id);
+    document.querySelectorAll('#bt-body [data-sel]').forEach(c=>{ const tr=c.closest('tr[data-id]'); if(tr) c.checked=btSel.ids.has(tr.dataset.id); });
+    btSel.arm=false; btSelRefresh(); }
   else if(a==='none'){ btSel.ids.clear(); btSel.arm=false; document.querySelectorAll('#bt-body [data-sel]').forEach(c=>c.checked=false); btSelRefresh(); }
   else if(a==='del' && btSel.ids.size){
     if(!btSel.arm){ btSel.arm=true; btSelRefresh(); clearTimeout(btSel.t); btSel.t=setTimeout(()=>{ if(btSel){ btSel.arm=false; btSelRefresh(); } },4000); return; }
