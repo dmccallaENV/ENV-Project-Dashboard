@@ -1,0 +1,56 @@
+<!-- Added to the claude.ai dashboard only with the owner's OK: an admin-only "Download backup" button.
+     It reads every document and the proposal PDFs, and saves them as one .zip (backup.json + assets/<id>).
+     It changes no data. -->
+<style>#env-backup{display:none}body.can-preview:not(.viewas) #env-backup{display:inline-flex}</style>
+<script>
+(function(){
+  const host=document.querySelector('.topright'); if(!host) return;
+  const btn=document.createElement('button'); btn.className='btn small'; btn.id='env-backup'; btn.type='button';
+  btn.textContent='Download backup'; btn.title='Save all data and proposal PDFs as one .zip, for moving to another host. Changes nothing.';
+  host.insertBefore(btn, document.getElementById('theme'));
+  const T=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+  const crc=u=>{let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=T[(c^u[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0;};
+  function zip(files){
+    const enc=new TextEncoder(), parts=[], cen=[]; let off=0;
+    for(const f of files){ const nm=enc.encode(f.name), c=crc(f.data), n=f.data.length;
+      const h=new DataView(new ArrayBuffer(30)); h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint16(6,0x0800,true); h.setUint32(14,c,true); h.setUint32(18,n,true); h.setUint32(22,n,true); h.setUint16(26,nm.length,true);
+      parts.push(h.buffer,nm,f.data);
+      const d=new DataView(new ArrayBuffer(46)); d.setUint32(0,0x02014b50,true); d.setUint16(4,20,true); d.setUint16(6,20,true); d.setUint16(8,0x0800,true); d.setUint32(16,c,true); d.setUint32(20,n,true); d.setUint32(24,n,true); d.setUint16(28,nm.length,true); d.setUint32(42,off,true);
+      cen.push(d.buffer,nm); off+=30+nm.length+n; }
+    const cs=cen.reduce((a,b)=>a+b.byteLength,0), e=new DataView(new ArrayBuffer(22));
+    e.setUint32(0,0x06054b50,true); e.setUint16(8,files.length,true); e.setUint16(10,files.length,true); e.setUint32(12,cs,true); e.setUint32(16,off,true);
+    return new Blob([...parts,...cen,e.buffer],{type:'application/zip'});
+  }
+  let busy=false;
+  btn.addEventListener('click', async ()=>{
+    if(busy || typeof dbRef==='undefined' || !dbRef) return; busy=true; const label=btn.textContent;
+    try{
+      const say=t=>{ btn.textContent=t; };
+      const docs=[], seen=new Set();
+      const grab=async coll=>{ try{ const s=await dbRef.collection(coll).get(); for(const d of s.docs){ const path=coll+'/'+d.id; if(!seen.has(path)){ seen.add(path); docs.push({path, data:d.data()}); } } }catch(e){} };
+      say('Reading data…');
+      for(const c of ['projects','billing','timesheet','ts_entries','people','pending','sheets','approvals','claims','codes','pubproj','checklists','ckltpl']) await grab(c);
+      const uids=new Set(docs.filter(d=>/^sheets\/[^/]+$/.test(d.path)).map(d=>d.path.split('/')[1]));
+      const team=docs.find(d=>d.path==='people/team'); for(const m of ((team&&team.data&&team.data.members)||[])) if(m&&m.uid) uids.add(m.uid);
+      for(const d of docs) if(/^(approvals|claims)\/[^/]+$/.test(d.path)) uids.add(d.path.split('/')[1]);
+      for(const u of uids) if(/^[A-Za-z0-9_.~:@+-]+$/.test(u)) await grab(`sheets/${u}/years`);
+      // proposal PDFs referenced by projects
+      const want=new Map();
+      for(const d of docs){ const list=d.path.startsWith('projects/') ? (((d.data||{}).overview||{}).proposals||[]) : d.path.startsWith('pubproj/') ? ((d.data||{}).docs||[]) : [];
+        for(const p of list) if(p && p.id && !p.url && !want.has(p.id)) want.set(p.id, p.name||p.id); }
+      const files=[], assets=[]; let i=0, missing=0;
+      for(const [id,name] of want){ i++; say(`PDF ${i} of ${want.size}…`);
+        try{ const r=await fetch('/_blob/'+encodeURIComponent(id)); if(!r.ok){ missing++; continue; } const b=new Uint8Array(await r.arrayBuffer());
+          files.push({name:'assets/'+id, data:b}); assets.push({id, name, contentType:r.headers.get('content-type')||'application/pdf', size:b.length}); }catch(e){ missing++; } }
+      const backup={exportedAt:new Date().toISOString(), source:'claude.ai ENV Project Dashboard', counts:{docs:docs.length, assets:assets.length, missingAssets:missing}, docs, assets};
+      files.unshift({name:'backup.json', data:new TextEncoder().encode(JSON.stringify(backup))});
+      say('Making the .zip…');
+      const blob=zip(files), dl=await window.claude?.use?.('downloads');
+      if(!dl) throw new Error('Downloads aren’t allowed on this page');
+      await dl.save({filename:`env-dashboard-backup-${new Date().toISOString().slice(0,10)}.zip`, data:blob});
+      say(`Saved: ${docs.length} documents, ${assets.length} PDFs`); setTimeout(()=>{ btn.textContent=label; },8000);
+    }catch(e){ btn.textContent='Backup failed: '+(e.message||e.code||e); setTimeout(()=>{ btn.textContent=label; },8000); }
+    busy=false;
+  });
+})();
+</script>
