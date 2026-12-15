@@ -1,7 +1,13 @@
 <!-- Added to the claude.ai dashboard only with the owner's OK: an admin-only "Download backup" button.
      It reads every document and the proposal PDFs, and saves them as one .zip (backup.json + assets/<id>).
      It changes no data. -->
-<style>#env-backup{display:none}body.can-preview:not(.viewas) #env-backup{display:inline-flex}</style>
+<style>#env-backup,#env-propimp{display:none}body.can-preview:not(.viewas) #env-backup,body.can-preview:not(.viewas) #env-propimp{display:inline-flex}
+dialog.envpi{border:1.5px solid var(--ink,#1d2321);background:var(--paper,#fff);color:var(--ink,#1d2321);padding:0;width:min(880px,calc(100vw - 32px));max-height:calc(100vh - 48px);font-size:13px}
+dialog.envpi::backdrop{background:rgba(0,0,0,.35)}.envpi .hd{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--rule,#d9ddd9)}.envpi h2{margin:0;font-size:17px}
+.envpi .bd{padding:14px 18px;overflow:auto;max-height:calc(100vh - 160px)}.envpi p{color:var(--muted,#65706b);line-height:1.45}.envpi table{width:100%;border-collapse:collapse}
+.envpi th,.envpi td{padding:7px 6px;border-bottom:1px solid var(--rule,#d9ddd9);text-align:left;vertical-align:top}.envpi th{font:500 10px 'IBM Plex Mono',monospace;letter-spacing:.06em;text-transform:uppercase;color:var(--muted,#65706b)}
+.envpi button{font:inherit;padding:6px 10px;border:1px solid var(--ink,#1d2321);background:transparent;color:inherit;cursor:pointer}.envpi button.pri{background:var(--ink,#1d2321);color:var(--paper,#fff)}
+.envpi .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px}.envpi .log{font:12px 'IBM Plex Mono',monospace;white-space:pre-wrap;background:var(--bg,#f5f6f4);padding:10px;max-height:220px;overflow:auto}.envpi .err{color:var(--danger,#b3261e)}</style>
 <script>
 (function(){
   const host=document.querySelector('.topright'); if(!host) return;
@@ -52,5 +58,114 @@
     }catch(e){ btn.textContent='Backup failed: '+(e.message||e.code||e); setTimeout(()=>{ btn.textContent=label; },8000); }
     busy=false;
   });
+})();
+</script>
+<script>
+// Import proposals from a backup .zip (made by Download backup here or on the GitHub site). Adds proposals and PDFs that
+// aren't here yet (matched by id, or by file name and size), fills phase fees that are blank here, and adds missing phases
+// and projects. It never changes or removes anything already here.
+(function(){
+  const host=document.querySelector('.topright'); if(!host) return;
+  const btn=document.createElement('button'); btn.className='btn small'; btn.id='env-propimp'; btn.type='button';
+  btn.textContent='Import proposals'; btn.title='Add proposals from a backup .zip (for example one made on the GitHub site). Nothing already here is changed.';
+  host.insertBefore(btn, document.getElementById('theme'));
+  const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const money=n=>'$'+Number(n||0).toLocaleString('en-US',{maximumFractionDigits:2});
+  const hasFee=ph=>ph && ph.fee!=null && ph.fee!=='' && Number(ph.fee)!==0;
+  const keyOf=q=>`${q.name}|${q.size||''}`;
+  async function readZip(file){
+    const buf=new Uint8Array(await file.arrayBuffer()), dv=new DataView(buf.buffer); let eo=-1;
+    for(let i=buf.length-22;i>=Math.max(0,buf.length-65557);i--) if(dv.getUint32(i,true)===0x06054b50){ eo=i; break; }
+    if(eo<0) throw new Error('This isn’t a .zip file.');
+    const n=dv.getUint16(eo+10,true); let off=dv.getUint32(eo+16,true); const out=new Map();
+    for(let k=0;k<n;k++){
+      if(dv.getUint32(off,true)!==0x02014b50) throw new Error('The .zip file is damaged.');
+      const method=dv.getUint16(off+10,true), cs=dv.getUint32(off+20,true), nl=dv.getUint16(off+28,true), xl=dv.getUint16(off+30,true), cl=dv.getUint16(off+32,true), lho=dv.getUint32(off+42,true);
+      const name=new TextDecoder().decode(buf.subarray(off+46,off+46+nl)); off+=46+nl+xl+cl;
+      const st=lho+30+dv.getUint16(lho+26,true)+dv.getUint16(lho+28,true), raw=buf.subarray(st,st+cs);
+      out.set(name, async()=> method===0 ? new Blob([raw]) : method===8 ? new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob() : Promise.reject(new Error('Unsupported compression')));
+    }
+    return out;
+  }
+  function plan(backup, current){
+    const by=new Map();
+    for(const d of current){ by.set(String(d.data.code||d.id).toUpperCase(), d); for(const f of d.data.formerly||[]) if(!by.has(String(f).toUpperCase())) by.set(String(f).toUpperCase(), d); }
+    const plans=[];
+    for(const x of backup.docs||[]){
+      if(!/^projects\/[^/]+$/.test(x.path) || !x.data) continue;
+      const src=x.data, code=String(src.code||x.path.split('/')[1]).toUpperCase(), here=by.get(code);
+      const props=((src.overview||{}).proposals||[]).filter(q=>q&&(q.id||q.url));
+      if(!here){ if(props.length || (src.phases||[]).some(hasFee)) plans.push({code, name:src.name||'', path:x.path, isNew:true, data:src, props, fees:[], phases:[]}); continue; }
+      const cur=here.data, cp=(cur.overview||{}).proposals||[], ids=new Set(cp.map(q=>q.id||q.url)), nm=new Set(cp.map(keyOf));
+      const add=props.filter(q=>!ids.has(q.id||q.url) && !nm.has(keyOf(q)));
+      const fees=[], phases=[];
+      for(const ph of src.phases||[]){ if(!hasFee(ph)) continue; const m=(cur.phases||[]).find(c=>c.phase===ph.phase);
+        if(!m) phases.push({phase:ph.phase, fee:Number(ph.fee)}); else if(!hasFee(m)) fees.push({phase:ph.phase, fee:Number(ph.fee)}); }
+      if(add.length||fees.length||phases.length) plans.push({code, name:cur.name||src.name||'', path:'projects/'+here.id, isNew:false, props:add, fees, phases});
+    }
+    return plans.sort((a,b)=>a.code.localeCompare(b.code,undefined,{numeric:true}));
+  }
+  btn.addEventListener('click', ()=>{
+    if(typeof dbRef==='undefined' || !dbRef) return;
+    const d=document.createElement('dialog'); d.className='envpi';
+    d.innerHTML=`<div class="hd"><h2>Import proposals</h2><button data-x>Close</button></div><div class="bd">
+      <p>Choose a backup .zip made with <b>Download backup</b> (on the GitHub site’s Account menu, or here). This adds proposals and their PDFs that aren’t here yet, fills in phase fees that are <b>blank</b> here, and adds phases or projects that don’t exist here. It never changes or removes anything already here. You’ll see what will be added before anything is saved.</p>
+      <div class="row"><input type="file" id="pi-file" accept=".zip,application/zip"><button class="pri" id="pi-check" disabled>Check backup</button></div><div id="pi-out"></div></div>`;
+    document.body.appendChild(d); d.addEventListener('click',e=>{ if(e.target===d||e.target.closest('[data-x]')) d.close(); }); d.addEventListener('close',()=>d.remove()); d.showModal();
+    const f=d.querySelector('#pi-file'), chk=d.querySelector('#pi-check'), out=d.querySelector('#pi-out'); let files=null, plans=[];
+    f.addEventListener('change',()=>{ chk.disabled=!f.files.length; out.innerHTML=''; });
+    chk.addEventListener('click', async()=>{
+      chk.disabled=true; out.innerHTML='<p>Reading the backup…</p>';
+      try{
+        files=await readZip(f.files[0]); const j=files.get('backup.json'); if(!j) throw new Error('backup.json is missing from the .zip.');
+        const backup=JSON.parse(await (await j()).text());
+        const snap=await dbRef.collection('projects').get(); const current=snap.docs.map(x=>({id:x.id, data:x.data()||{}}));
+        plans=plan(backup, current);
+        const when=backup.exportedAt?new Date(backup.exportedAt).toLocaleString():'unknown date';
+        if(!plans.length){ out.innerHTML=`<p><b>Nothing to add.</b> Every proposal and fee in this backup (from ${E(when)}) is already here.</p>`; chk.disabled=false; return; }
+        const nP=plans.reduce((a,p)=>a+p.props.length,0);
+        out.innerHTML=`<p>Backup from ${E(when)}. Untick anything you don’t want.</p><table><thead><tr><th><input type="checkbox" id="pi-all" checked aria-label="Select all"></th><th>Project</th><th>Will add</th></tr></thead><tbody>
+          ${plans.map((p,i)=>`<tr><td><input type="checkbox" data-pi="${i}" checked aria-label="Import ${E(p.code)}"></td><td><b>${E(p.code)}</b> ${E(p.name)}${p.isNew?' <small>(new project)</small>':''}</td><td>
+          ${p.props.map(q=>`<div>Proposal: ${E(q.name||q.id)}</div>`).join('')}${p.fees.map(x=>`<div>Fee for ${E(x.phase)}: ${money(x.fee)} <small>(blank here)</small></div>`).join('')}
+          ${p.phases.map(x=>`<div>New phase ${E(x.phase)}: ${money(x.fee)}</div>`).join('')}${p.isNew?'<div><small>Whole project with its phases and plan</small></div>':''}</td></tr>`).join('')}</tbody></table>
+          <div class="row"><button class="pri" id="pi-go">Import ${nP} proposal${nP===1?'':'s'} and fees</button></div><div class="log" id="pi-log" hidden></div>`;
+        out.querySelector('#pi-all').addEventListener('change',e=>out.querySelectorAll('[data-pi]').forEach(c=>{ c.checked=e.target.checked; }));
+        out.querySelector('#pi-go').addEventListener('click',()=>apply(out, files, plans.filter((_,i)=>out.querySelector(`[data-pi="${i}"]`).checked)));
+      }catch(e){ out.innerHTML=`<p class="err">${E(e.message||e)}</p>`; }
+      chk.disabled=false;
+    });
+  });
+  async function apply(out, files, chosen){
+    const go=out.querySelector('#pi-go'), log=out.querySelector('#pi-log');
+    const say=t=>{ log.hidden=false; log.textContent+=t+'\n'; log.scrollTop=log.scrollHeight; };
+    if(!chosen.length){ say('Nothing ticked.'); return; }
+    go.disabled=true; out.querySelectorAll('[data-pi],#pi-all').forEach(c=>{ c.disabled=true; });
+    const assets=await window.claude?.use?.('assets'); let nP=0, nF=0, nFiles=0, missing=0;
+    // PDFs get a new id in this page's file store; the proposal record follows it
+    const bring=async q=>{
+      if(!q.id || q.url) return {...q};
+      const get=files.get('assets/'+q.id); if(!get || !assets){ missing++; return {...q}; }
+      const blob=await get(); const up=await assets.upload(new File([blob], q.name||'proposal.pdf', {type:'application/pdf'})); nFiles++;
+      return {...q, id:up.id, size:q.size||up.sizeBytes};
+    };
+    try{
+      for(const p of chosen){
+        const props=[]; for(const q of p.props) props.push(await bring(q));
+        if(p.isNew){
+          const data=JSON.parse(JSON.stringify(p.data)); data.overview={...(data.overview||{}), proposals:[...props, ...(((data.overview||{}).proposals)||[]).filter(q=>!p.props.includes(q))]};
+          await dbRef.doc(p.path).set(data); nP+=props.length; say(`${p.code}: added the project`); continue;
+        }
+        const s=await dbRef.doc(p.path).get(); if(!s.exists){ say(`${p.code}: not found any more, skipped`); continue; }
+        const cur=s.data(), cp=((cur.overview||{}).proposals)||[], ids=new Set(cp.map(q=>q.id||q.url)), nm=new Set(cp.map(keyOf));
+        const fresh=props.filter(q=>!ids.has(q.id||q.url) && !nm.has(keyOf(q)));
+        const phases=(cur.phases||[]).map(ph=>{ const x=p.fees.find(y=>y.phase===ph.phase); return x && !hasFee(ph) ? {...ph, fee:x.fee} : ph; });
+        for(const x of p.phases) if(!phases.some(ph=>ph.phase===x.phase)) phases.push({id:'p'+Math.random().toString(36).slice(2,12), phase:x.phase, fee:x.fee, items:[], months:{}});
+        const now=new Date().toISOString();
+        await dbRef.doc(p.path).update({overview:{proposals:[...cp, ...fresh], updatedAt:now}, phases, updatedAt:now});
+        nP+=fresh.length; nF+=p.fees.length+p.phases.length; say(`${p.code}: ${fresh.length} proposal(s), ${p.fees.length+p.phases.length} fee(s)`);
+      }
+      say(`Done: ${nP} proposals, ${nF} fees and ${nFiles} PDFs added.${missing?` ${missing} PDF${missing>1?'s weren’t':' wasn’t'} in the backup; those proposals are listed but can’t be opened.`:''}`);
+    }catch(e){ say('Stopped: '+(e.message||e.code||e)+'. What was added before this point is kept; running the import again picks up the rest.'); go.disabled=false; }
+  }
 })();
 </script>

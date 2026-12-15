@@ -103,6 +103,13 @@ It only adds:
 
 It never changes or removes anything already on this site. Running it again with the same backup adds nothing.
 
+## Bringing proposals from this site to claude.ai
+1. Here, go to **Account → Download backup**.
+2. On the claude.ai dashboard, click **Import proposals** next to Download backup, choose the .zip, then click **Check backup**.
+3. Review the list, then click **Import**.
+
+Same rules as above: it only adds and never changes what's there. Proposals are matched by file name and size as well as by ID, so copying back and forth doesn't create duplicates.
+
 ## Things that work differently
 - **Admin access** is set under **Account → Team access**, not with the Admin box on Timesheets → People.
 - The claude.ai version stays exactly as it was. The two don't share data, so after you switch, keep using one of them.

@@ -443,7 +443,7 @@
       e.stopPropagation(); if (menu) { close(); return; }
       menu = document.createElement('div'); menu.className = 'envmenu';
       menu.innerHTML = `<p class="who"><b>${esc(ME.name || ME.email)}</b><small>${esc(ME.email)} · ${ME.role === 'admin' ? 'Admin' : 'Team member'}</small></p>
-        ${ME.role === 'admin' ? '<button data-m="team">Team access…</button><button data-m="importprop">Import proposals only…</button><button data-m="import">Import a whole claude.ai backup…</button>' : ''}
+        ${ME.role === 'admin' ? '<button data-m="team">Team access…</button><button data-m="backup">Download backup</button><button data-m="importprop">Import proposals only…</button><button data-m="import">Import a whole claude.ai backup…</button>' : ''}
         ${usePassword ? '<button data-m="pw">Change password…</button>' : ''}
         <button data-m="out">Sign out</button>`;
       document.body.appendChild(menu);
@@ -452,7 +452,8 @@
         if (m.dataset.m === 'team') teamDialog();
         if (m.dataset.m === 'pw') passwordDialog();
         if (m.dataset.m === 'import') importDialog();
-        if (m.dataset.m === 'importprop') proposalImportDialog(); });
+        if (m.dataset.m === 'importprop') proposalImportDialog();
+        if (m.dataset.m === 'backup') backupDialog(); });
     });
     document.addEventListener('click', (e) => { if (menu && !menu.contains(e.target)) close(); });
   }
@@ -634,6 +635,57 @@
       }
       say(`Done: ${nP} proposals, ${nF} fees and ${nFiles} PDFs added.${missing ? ` ${missing} PDF${missing > 1 ? 's weren’t' : ' wasn’t'} in the backup; those proposals are listed but can’t be opened.` : ''}`);
     } catch (e) { say('Stopped: ' + (e.message || e) + '. What was added before this point is kept; running the import again picks up the rest.'); go.disabled = false; }
+  }
+  // Download backup: every record and the proposal PDFs, as one .zip (backup.json + assets/<id>),
+  // the same format as the claude.ai dashboard's Download backup, so either side can import it.
+  const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = (u) => { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC_T[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function makeZip(files) {
+    const enc = new TextEncoder(), parts = [], cen = []; let off = 0;
+    for (const f of files) {
+      const nm = enc.encode(f.name), c = crc32(f.data), n = f.data.length;
+      const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint32(14, c, true); h.setUint32(18, n, true); h.setUint32(22, n, true); h.setUint16(26, nm.length, true);
+      parts.push(h.buffer, nm, f.data);
+      const d = new DataView(new ArrayBuffer(46)); d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true); d.setUint16(8, 0x0800, true); d.setUint32(16, c, true); d.setUint32(20, n, true); d.setUint32(24, n, true); d.setUint16(28, nm.length, true); d.setUint32(42, off, true);
+      cen.push(d.buffer, nm); off += 30 + nm.length + n;
+    }
+    const cs = cen.reduce((a, b) => a + b.byteLength, 0), e = new DataView(new ArrayBuffer(22));
+    e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cs, true); e.setUint32(16, off, true);
+    return new Blob([...parts, ...cen, e.buffer], { type: 'application/zip' });
+  }
+  function backupDialog() {
+    const d = dialog('Download backup', `<p>Saves every record and the proposal PDFs from this site as one .zip. Use it as a backup, or to bring proposals into the claude.ai dashboard with its <b>Import proposals</b> button. It changes nothing here.</p>
+      <div class="row"><button class="pri" id="env-bk-go">Download backup</button></div><div class="log" id="env-bk-log" hidden></div>`);
+    const go = d.querySelector('#env-bk-go'), log = d.querySelector('#env-bk-log');
+    const say = (t) => { log.hidden = false; log.textContent += t + '\n'; log.scrollTop = log.scrollHeight; };
+    go.addEventListener('click', async () => {
+      go.disabled = true; log.textContent = '';
+      try {
+        say('Reading records…');
+        const docs = []; const page = 500;
+        for (let from = 0; ; from += page) {
+          const { data, error } = await sb.from('docs').select('path,data').order('path').range(from, from + page - 1);
+          if (error) throw new Error(error.message); docs.push(...data); if (data.length < page) break;
+        }
+        const want = new Map();
+        for (const x of docs) { const list = x.path.startsWith('projects/') ? (((x.data || {}).overview || {}).proposals || []) : x.path.startsWith('pubproj/') ? ((x.data || {}).docs || []) : [];
+          for (const q of list) if (q && q.id && !q.url && !want.has(q.id)) want.set(q.id, q.name || q.id); }
+        say(`${docs.length} records. Reading ${want.size} PDFs…`);
+        const files = [], assets = []; let i = 0, missing = 0;
+        for (const [id, name] of want) {
+          i++; if (i % 10 === 0) say(`  ${i} of ${want.size}`);
+          const { data, error } = await sb.storage.from(BUCKET).download(id);
+          if (error || !data) { missing++; continue; }
+          const b = new Uint8Array(await data.arrayBuffer());
+          files.push({ name: 'assets/' + id, data: b }); assets.push({ id, name, contentType: data.type || 'application/pdf', size: b.length });
+        }
+        const backup = { exportedAt: new Date().toISOString(), source: 'GitHub / Supabase ENV Project Dashboard', counts: { docs: docs.length, assets: assets.length, missingAssets: missing }, docs, assets };
+        files.unshift({ name: 'backup.json', data: new TextEncoder().encode(JSON.stringify(backup)) });
+        await DOWNLOADS.save({ filename: `env-dashboard-backup-${new Date().toISOString().slice(0, 10)}.zip`, data: makeZip(files) });
+        say(`Saved: ${docs.length} records and ${assets.length} PDFs${missing ? ` (${missing} PDF${missing > 1 ? 's' : ''} couldn’t be read)` : ''}.`);
+      } catch (e) { say('Stopped: ' + (e.message || e)); }
+      go.disabled = false;
+    });
   }
   function importDialog() {
     const d = dialog('Import a claude.ai backup', `<p>Choose the backup file you downloaded from the claude.ai dashboard (Account → Download full backup). Documents with the same name are replaced; nothing else is deleted. Proposal PDFs in the backup are uploaded too.</p>
