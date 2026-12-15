@@ -443,7 +443,7 @@
       e.stopPropagation(); if (menu) { close(); return; }
       menu = document.createElement('div'); menu.className = 'envmenu';
       menu.innerHTML = `<p class="who"><b>${esc(ME.name || ME.email)}</b><small>${esc(ME.email)} · ${ME.role === 'admin' ? 'Admin' : 'Team member'}</small></p>
-        ${ME.role === 'admin' ? '<button data-m="team">Team access…</button><button data-m="import">Import a claude.ai backup…</button>' : ''}
+        ${ME.role === 'admin' ? '<button data-m="team">Team access…</button><button data-m="importprop">Import proposals only…</button><button data-m="import">Import a whole claude.ai backup…</button>' : ''}
         ${usePassword ? '<button data-m="pw">Change password…</button>' : ''}
         <button data-m="out">Sign out</button>`;
       document.body.appendChild(menu);
@@ -451,7 +451,8 @@
         if (m.dataset.m === 'out') sb.auth.signOut().then(() => location.reload());
         if (m.dataset.m === 'team') teamDialog();
         if (m.dataset.m === 'pw') passwordDialog();
-        if (m.dataset.m === 'import') importDialog(); });
+        if (m.dataset.m === 'import') importDialog();
+        if (m.dataset.m === 'importprop') proposalImportDialog(); });
     });
     document.addEventListener('click', (e) => { if (menu && !menu.contains(e.target)) close(); });
   }
@@ -539,6 +540,100 @@
       });
     }
     return out;
+  }
+  // Import proposals only: from a claude.ai backup, add proposals (and their PDFs) that aren't here yet,
+  // fill phase fees that are blank here, add phases and projects that don't exist here. Nothing already here is changed.
+  const money = (n) => '$' + Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 });
+  const hasFee = (ph) => ph && ph.fee != null && ph.fee !== '' && Number(ph.fee) !== 0;
+  function planProposalImport(backup, current) {
+    const byCode = new Map();
+    for (const d of current) { const code = d.data && d.data.code || idOf(d.path); byCode.set(String(code).toUpperCase(), d);
+      for (const f of (d.data && d.data.formerly) || []) if (!byCode.has(String(f).toUpperCase())) byCode.set(String(f).toUpperCase(), d); }
+    const plans = [];
+    for (const x of backup.docs || []) {
+      if (!/^projects\/[^/]+$/.test(x.path) || !x.data) continue;
+      const src = x.data, code = String(src.code || idOf(x.path)).toUpperCase(), here = byCode.get(code);
+      const props = ((src.overview || {}).proposals || []).filter((q) => q && (q.id || q.url));
+      if (!here) {   // a project that isn't on this site at all: bring the whole project over
+        if (!props.length && !(src.phases || []).some(hasFee)) continue;
+        plans.push({ code, name: src.name || '', path: x.path, isNew: true, data: src, props, fees: [], phases: [] });
+        continue;
+      }
+      const cur = here.data || {}, curProps = (cur.overview || {}).proposals || [];
+      const seen = new Set(curProps.map((q) => q.id || q.url)), seenNm = new Set(curProps.map((q) => `${q.name}|${q.size || ''}`));
+      const addProps = props.filter((q) => !seen.has(q.id || q.url) && !seenNm.has(`${q.name}|${q.size || ''}`));
+      const fees = [], phases = [];
+      const curPh = cur.phases || [];
+      for (const ph of src.phases || []) {
+        if (!hasFee(ph)) continue;
+        const mine = curPh.find((c) => c.phase === ph.phase);
+        if (!mine) phases.push({ phase: ph.phase, fee: Number(ph.fee) });
+        else if (!hasFee(mine)) fees.push({ phase: ph.phase, fee: Number(ph.fee), id: mine.id });
+      }
+      if (addProps.length || fees.length || phases.length) plans.push({ code, name: cur.name || src.name || '', path: here.path, isNew: false, props: addProps, fees, phases });
+    }
+    return plans.sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  }
+  function proposalImportDialog() {
+    const d = dialog('Import proposals only', `<p>Choose a backup made with <b>Download backup</b> on the claude.ai dashboard. This adds proposals and their PDFs that aren’t on this site yet, fills in phase fees that are <b>blank</b> here, and adds phases or projects that don’t exist here. It never changes or removes anything already on this site: billing, timesheets, checklists and your edits stay as they are. You’ll see what will be added before anything is saved.</p>
+      <div class="row"><input type="file" id="env-pi-file" accept=".zip,application/zip"><button class="pri" id="env-pi-check" disabled>Check backup</button></div>
+      <div id="env-pi-out"></div>`);
+    const f = d.querySelector('#env-pi-file'), chk = d.querySelector('#env-pi-check'), out = d.querySelector('#env-pi-out');
+    let files = null, plans = [];
+    f.addEventListener('change', () => { chk.disabled = !f.files.length; out.innerHTML = ''; });
+    chk.addEventListener('click', async () => {
+      chk.disabled = true; out.innerHTML = '<p>Reading the backup…</p>';
+      try {
+        files = await readZip(f.files[0]); const j = files.get('backup.json'); if (!j) throw new Error('backup.json is missing from the .zip.');
+        const backup = JSON.parse(await (await j()).text());
+        const current = await fetchCollection('projects');
+        plans = planProposalImport(backup, current);
+        if (!plans.length) { out.innerHTML = `<p><b>Nothing to add.</b> Every proposal and fee in this backup (from ${esc(backup.exportedAt ? new Date(backup.exportedAt).toLocaleDateString() : 'unknown date')}) is already on this site.</p>`; chk.disabled = false; return; }
+        const nProps = plans.reduce((a, p) => a + p.props.length, 0);
+        out.innerHTML = `<p>Backup from ${esc(backup.exportedAt ? new Date(backup.exportedAt).toLocaleString() : 'unknown date')}. Untick anything you don’t want.</p>
+          <table><thead><tr><th><input type="checkbox" id="env-pi-all" checked aria-label="Select all"></th><th>Project</th><th>Will add</th></tr></thead><tbody>
+          ${plans.map((p, i) => `<tr><td><input type="checkbox" data-pi="${i}" checked aria-label="Import ${esc(p.code)}"></td><td><b>${esc(p.code)}</b> ${esc(p.name)}${p.isNew ? ' <small>(new project)</small>' : ''}</td><td>
+            ${p.props.map((q) => `<div>Proposal: ${esc(q.name || q.id)}</div>`).join('')}
+            ${p.fees.map((x) => `<div>Fee for ${esc(x.phase)}: ${money(x.fee)} <small>(blank here)</small></div>`).join('')}
+            ${p.phases.map((x) => `<div>New phase ${esc(x.phase)}: ${money(x.fee)}</div>`).join('')}
+            ${p.isNew ? `<div><small>Whole project with its phases and plan</small></div>` : ''}</td></tr>`).join('')}
+          </tbody></table>
+          <div class="row"><button class="pri" id="env-pi-go">Import ${nProps} proposal${nProps === 1 ? '' : 's'} and fees</button></div><div class="log" id="env-pi-log" hidden></div>`;
+        out.querySelector('#env-pi-all').addEventListener('change', (e) => out.querySelectorAll('[data-pi]').forEach((c) => { c.checked = e.target.checked; }));
+        out.querySelector('#env-pi-go').addEventListener('click', () => applyProposalImport(out, files, plans.filter((_, i) => out.querySelector(`[data-pi="${i}"]`).checked)));
+      } catch (e) { out.innerHTML = `<p class="err">${esc(e.message || e)}</p>`; }
+      chk.disabled = false;
+    });
+  }
+  async function applyProposalImport(out, files, chosen) {
+    const go = out.querySelector('#env-pi-go'), log = out.querySelector('#env-pi-log');
+    const say = (t) => { log.hidden = false; log.textContent += t + '\n'; log.scrollTop = log.scrollHeight; };
+    if (!chosen.length) { say('Nothing ticked.'); return; }
+    go.disabled = true; out.querySelectorAll('[data-pi],#env-pi-all').forEach((c) => { c.disabled = true; });
+    let nP = 0, nF = 0, nFiles = 0, missing = 0;
+    try {
+      for (const p of chosen) {
+        // PDFs first, so a proposal never points at a file that isn't there
+        for (const q of p.props) {
+          if (!q.id || q.url) continue;
+          const get = files.get('assets/' + q.id); if (!get) { missing++; continue; }
+          const { error } = await sb.storage.from(BUCKET).upload(q.id, await get(), { contentType: 'application/pdf', upsert: true });
+          if (error) throw new Error(`Couldn’t upload ${q.name || q.id}: ${error.message}`); nFiles++;
+        }
+        if (p.isNew) { await docRef(p.path).set(p.data); nP += p.props.length; say(`${p.code}: added the project`); continue; }
+        await fetchDoc(p.path);                                    // work from what's on the site right now
+        const c = cache.get(p.path); if (!c) { say(`${p.code}: not found any more, skipped`); continue; }
+        const cur = c.data, curProps = (cur.overview || {}).proposals || [];
+        const ids = new Set(curProps.map((q) => q.id || q.url));
+        const props = [...curProps, ...p.props.filter((q) => !ids.has(q.id || q.url))];
+        const phases = (cur.phases || []).map((ph) => { const x = p.fees.find((y) => y.phase === ph.phase); return x && !hasFee(ph) ? { ...ph, fee: x.fee } : ph; });
+        for (const x of p.phases) if (!phases.some((ph) => ph.phase === x.phase)) phases.push({ id: 'p' + newId().slice(0, 12), phase: x.phase, fee: x.fee, items: [], months: {} });
+        await docRef(p.path).update({ overview: { proposals: props, updatedAt: new Date().toISOString() }, phases, updatedAt: new Date().toISOString() });
+        nP += props.length - curProps.length; nF += p.fees.length + p.phases.length;
+        say(`${p.code}: ${props.length - curProps.length} proposal(s), ${p.fees.length + p.phases.length} fee(s)`);
+      }
+      say(`Done: ${nP} proposals, ${nF} fees and ${nFiles} PDFs added.${missing ? ` ${missing} PDF${missing > 1 ? 's weren’t' : ' wasn’t'} in the backup; those proposals are listed but can’t be opened.` : ''}`);
+    } catch (e) { say('Stopped: ' + (e.message || e) + '. What was added before this point is kept; running the import again picks up the rest.'); go.disabled = false; }
   }
   function importDialog() {
     const d = dialog('Import a claude.ai backup', `<p>Choose the backup file you downloaded from the claude.ai dashboard (Account → Download full backup). Documents with the same name are replaced; nothing else is deleted. Proposal PDFs in the backup are uploaded too.</p>

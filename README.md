@@ -90,6 +90,19 @@ This needs an Anthropic API key from console.anthropic.com. It is billed per use
 
 Only admins can use it, and the key never reaches the browser.
 
+## Bringing proposals over from claude.ai
+If you keep reading proposals on the claude.ai dashboard (covered by your Claude plan, with no API key needed):
+1. On claude.ai, click **Download backup**.
+2. Here, go to **Account → Import proposals only…** and choose that .zip, then click **Check backup**.
+3. Review the list and untick anything you don't want, then click **Import**.
+
+It only adds:
+- proposals and their PDFs that aren't here yet;
+- phase fees that are blank here;
+- phases and projects that don't exist here.
+
+It never changes or removes anything already on this site. Running it again with the same backup adds nothing.
+
 ## Things that work differently
 - **Admin access** is set under **Account → Team access**, not with the Admin box on Timesheets → People.
 - The claude.ai version stays exactly as it was. The two don't share data, so after you switch, keep using one of them.
