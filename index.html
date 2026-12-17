@@ -3762,9 +3762,10 @@ setSeg('bt-mode', bt.mode); document.getElementById('bt-cmpctl').hidden = bt.mod
 // ---------- project overview (Projects tab) ----------
 // One page per project: time spent, proposal, current financials, billing history, plus fields and notes you add.
 // Proposal, custom fields and notes are saved on the Schedule project as `overview`, so only Billing admins see them.
+// Projects always opens on Active; the filter you pick lasts while the page is open.
 let ov = {code:null, q:'', st:'active'};
-try{ const s=JSON.parse(localStorage.getItem('envrva-ov')||'null'); if(s){ ov.st=s.st||ov.st; } }catch(e){}
-const ovSave = () => { try{ localStorage.setItem('envrva-ov', JSON.stringify({st:ov.st})); }catch(e){} };
+try{ localStorage.removeItem('envrva-ov'); }catch(e){}
+const ovSave = () => {};
 const OV_PROP = [
   ['number','Proposal #','text'], ['sent','Date sent','date'], ['status','Status','select'], ['accepted','Date accepted','date'],
   ['client','Client','text'], ['contact','Client contact','text'], ['fee','Proposed fee','money'], ['contract','Contract fee','money'],
@@ -3802,6 +3803,7 @@ function renderOverview(){
   if(!loaded){ root.innerHTML=`<div class="empty">Loading projects…</div>`; return; }
   const want=ovCodeFromHash(); if(want && RAW.has(want)) ov.code=want;
   // the project list
+  { const sel=document.getElementById('ov-st'); if(sel && sel.value!==ov.st) sel.value=ov.st; }   // dropdown always shows the filter in use
   const q=ov.q;
   const all=[...RAW.values()].map(d=>({d, p:STAFF?{status:d.status||(d.inactive?'complete':'active')}:byCode[d.code]})).filter(({d,p})=>{
     const st=p?p.status:'upcoming';
