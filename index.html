@@ -2114,7 +2114,7 @@ function render(){
   drawFocusbar();
   const list = filtered();
   // projects saved without any monthly amounts yet (a new project, say): listed at the end so they can be opened and filled in
-  const empties = (state.focus || state.view!=='project' || state.phase) ? [] : [...RAW.values()].filter(d=>!byCode[d.code] && (state.status==='all' || state.status==='upcoming') && (!state.q || (d.code+' '+(d.name||'')).toLowerCase().includes(state.q))).sort((a,b)=>byNum(a.code,b.code));
+  const empties = (state.focus || state.view!=='project' || state.phase) ? [] : [...RAW.values()].filter(d=>!byCode[d.code] && (state.status==='all' || state.status===ovStatusOf(d,null)) && (!state.q || (d.code+' '+(d.name||'')).toLowerCase().includes(state.q))).sort((a,b)=>byNum(a.code,b.code));
   let h = header();
   if(state.focus && !list.length){ chart.innerHTML = h + `<div class="empty">${byCode[state.focus]?`Nothing billed for this project in ${state.year}. <button class="btn small" data-act="allyears">Show all years</button>`:'No monthly amounts yet. Add them to a phase in the editor below, then Save.'}</div>`; document.getElementById('count').textContent=''; return; }
   if(!list.length && !empties.length){ chart.innerHTML = h + `<div class="empty">${RAW.size? 'No projects match. Try “All” or clear the search.' : 'No projects saved yet. Use + New project to add one.'}</div>`; document.getElementById('count').textContent='0 projects'; return; }
@@ -3762,6 +3762,8 @@ setSeg('bt-mode', bt.mode); document.getElementById('bt-cmpctl').hidden = bt.mod
 // ---------- project overview (Projects tab) ----------
 // One page per project: time spent, proposal, current financials, billing history, plus fields and notes you add.
 // Proposal, custom fields and notes are saved on the Schedule project as `overview`, so only Billing admins see them.
+// A project with nothing planned or billed yet has no computed status, so use the one set on the project (else Upcoming).
+function ovStatusOf(d, p){ return p ? p.status : (['active','hold','complete','upcoming'].includes(d && d.status) ? d.status : 'upcoming'); }
 // Projects always opens on Active; the filter you pick lasts while the page is open.
 let ov = {code:null, q:'', st:'active'};
 try{ localStorage.removeItem('envrva-ov'); }catch(e){}
@@ -3806,18 +3808,18 @@ function renderOverview(){
   { const sel=document.getElementById('ov-st'); if(sel && sel.value!==ov.st) sel.value=ov.st; }   // dropdown always shows the filter in use
   const q=ov.q;
   const all=[...RAW.values()].map(d=>({d, p:STAFF?{status:d.status||(d.inactive?'complete':'active')}:byCode[d.code]})).filter(({d,p})=>{
-    const st=p?p.status:'upcoming';
+    const st=ovStatusOf(d,p);
     if(ov.st!=='all' && st!==ov.st) return false;
     return !q || (d.code+' '+(d.name||'')+' '+(((d.overview||{}).proposal||{}).client||'')).toLowerCase().includes(q);
   }).sort((a,b)=>byNum(a.d.code,b.d.code));
   if(!ov.code || !RAW.has(ov.code)) ov.code = (all[0]&&all[0].d.code) || [...RAW.keys()].sort(byNum)[0] || null;
-  side.innerHTML = all.map(({d,p})=>`<li><button data-ov="${esc(d.code)}" aria-current="${d.code===ov.code}"><span class="num">${esc(d.code)}</span><span class="nm">${esc(d.name||d.code)}</span><span class="pill ${p?p.status:'upcoming'}">${p?(p.status==='hold'?'on hold':p.status):'no amounts'}</span></button></li>`).join('') || `<li class="hint" style="padding:12px">No projects match.</li>`;
+  side.innerHTML = all.map(({d,p})=>`<li><button data-ov="${esc(d.code)}" aria-current="${d.code===ov.code}"><span class="num">${esc(d.code)}</span><span class="nm">${esc(d.name||d.code)}</span><span class="pill ${ovStatusOf(d,p)}"${p?'':' title="Nothing planned or billed yet"'}>${ovStatusOf(d,p)==='hold'?'on hold':ovStatusOf(d,p)}</span></button></li>`).join('') || `<li class="hint" style="padding:12px">No projects match.</li>`;
   ovFitList();
   document.getElementById('ov-count').textContent = `${all.length} project${all.length===1?'':'s'}`;
   if(!ov.code){ root.innerHTML=`<div class="empty">No projects yet. Add one on the Schedule.</div>`; return; }
   if(STAFF){ root.innerHTML=ovLimitedHTML(ov.code); return; }
   const code=ov.code, S=ovStats(code), d=S.doc, p=S.p, od=S.od, pr=od.proposal||{};
-  const st=p?p.status:'upcoming', ro=canWrite?'':'disabled';
+  const st=ovStatusOf(d,p), ro=canWrite?'':'disabled';
   const fee = S.fee || S.contract, rem = fee ? fee - S.inv : 0;
   const ren = ovRen && ovRen.of===code;
   let h = `<div class="tshead ov-head">${ren ? `<div class="ovr-form"><div class="field"><label for="ovr-code">Project number</label><input id="ovr-code" value="${esc(ovRen.code)}" autocomplete="off"></div><div class="field ovr-nm"><label for="ovr-name">Project name</label><input id="ovr-name" value="${esc(ovRen.name)}" autocomplete="off"></div><div class="tsnav"><button class="btn small primary" data-ovren="save" ${ovRen.busy?'disabled':''}>${ovRen.confirm?'Confirm renumber':'Save'}</button><button class="btn small" data-ovren="cancel" ${ovRen.busy?'disabled':''}>Cancel</button></div>${ovRen.msg?`<p class="ovr-msg ${ovRen.err?'err':''}">${esc(ovRen.msg)}</p>`:''}</div>`
