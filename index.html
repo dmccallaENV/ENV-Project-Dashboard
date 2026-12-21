@@ -299,6 +299,16 @@ button.pill:hover{background:var(--hover)}
 .bt td.x button{border:0;background:transparent;color:var(--muted);font-size:16px;padding:7px 4px;cursor:pointer}
 .bt td.x button.arm{background:var(--danger);color:var(--paper);font-size:10px;padding:6px 2px}
 .bt tr.hold td{background:var(--bg)}
+.bt tr.bt-grp td{background:var(--paper);border-top:1.5px solid var(--rule);font-weight:600;padding-top:8px;padding-bottom:8px;cursor:pointer;font-variant-numeric:tabular-nums}
+.bt tr.bt-grp:hover td{background:var(--hover)}
+.bt tr.bt-grp td.r{text-align:right;padding-right:10px}
+.bt tr.bt-grp td:first-child{padding-left:10px}
+.bt tr.bt-grp .gtg{font:inherit;font-weight:700;border:0;background:transparent;color:inherit;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.bt tr.bt-grp .gtg i{display:inline-block;width:0;height:0;border-left:5px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s}
+.bt tr.bt-grp[aria-expanded="true"] .gtg i{transform:rotate(90deg)}
+.bt tr.bt-grp .gn{font-weight:600}.bt tr.bt-grp .gc{font-weight:400;color:var(--muted);font-size:12px}
+.bt tr.bt-grp.hold td{color:var(--muted)}
+.bt tr.bt-gl.bt-closed{display:none}
 .bt tr.hold td input:not([type=checkbox]),.bt tr.hold td textarea,.bt tr.hold td.calc{color:var(--muted)}
 .bt tr:hover td:not(.calc){background:var(--hover)}
 .bt tfoot td{position:sticky;bottom:0;background:var(--bg);border-top:1.5px solid var(--ink);padding:8px 6px;font-weight:600;font-family:var(--f-mono);font-size:12px;text-align:right}
@@ -945,7 +955,7 @@ body.viewas .page::before,body.viewas main::before{content:none}
         <label class="chk bt-hide"><input type="checkbox" id="bt-hidezero"> Hide lines with no billing this month</label>
         <span class="hint" id="bt-count"></span>
       </div>
-      <div class="tsnav" id="bt-sheetbtns"><button class="btn" id="bt-copyprev" hidden title="Add the lines from last month that aren’t on this month yet. Lines already here aren’t changed.">Copy from last month</button><button class="btn" id="bt-selbtn" title="Tick several lines and delete them together">Select lines</button><button class="btn" id="bt-csv">Export month to CSV</button><button class="btn primary" id="bt-add">+ Add project</button></div>
+      <div class="tsnav" id="bt-sheetbtns"><button class="btn" id="bt-grpall" title="Open or close every project’s lines">Expand all</button><button class="btn" id="bt-copyprev" hidden title="Add the lines from last month that aren’t on this month yet. Lines already here aren’t changed.">Copy from last month</button><button class="btn" id="bt-selbtn" title="Tick several lines and delete them together">Select lines</button><button class="btn" id="bt-csv">Export month to CSV</button><button class="btn primary" id="bt-add">+ Add project</button></div>
     </div>
     <div class="hs-tiles" id="bt-tiles"></div>
     <div id="bt-body"><div class="empty">Loading billing…</div></div>
@@ -3388,9 +3398,19 @@ function renderBilling(){
   if(btSel && btSel.month!==bt.month) btSel=null;
   document.getElementById('bt-selbtn').textContent = btSel ? 'Done selecting' : 'Select lines';
   let h=btSelBar()+`<div class="bt-wrap"><table class="bt"><colgroup><col style="width:34px"><col style="width:84px"><col style="width:12%"><col style="width:16%"><col style="width:100px"><col style="width:86px"><col style="width:74px"><col style="width:86px"><col style="width:86px"><col style="width:90px"><col><col style="width:30px"></colgroup><thead><tr>${cols.map(([k,l,c])=>`<th class="${c}" data-sort="${k}" tabindex="0" ${bt.sort===k?`aria-sort="${bt.dir>0?'ascending':'descending'}"`:''}>${l}</th>`).join('')}<th class="x">${btSel?`<input type="checkbox" data-selall="1" aria-label="Select all lines shown" title="Select all lines shown">`:''}</th></tr></thead><tbody>`;
-  for(const r of btSorted(list)){
+  // lines grouped by project number, each group collapsed unless opened (remembered in this browser)
+  const groups=new Map();
+  for(const r of btSorted(list)){ const g=btGroupKey(r); if(!groups.has(g)) groups.set(g,[]); groups.get(g).push(r); }
+  const gkeys=[...groups.keys()].sort((a,b)=>{ const c=a===BT_NOGRP?1:b===BT_NOGRP?-1:byNum(a,b); return bt.sort==='num'&&bt.dir==='desc'?-c:c; });
+  for(const g of gkeys){ const rows=groups.get(g); if(rows.some(r=>btNewIds.has(r.id))) btOpen.add(g); }
+  for(const g of gkeys){ const rows=groups.get(g), open=btOpen.has(g), held=rows.every(r=>r.hold), first=rows[0], nm=g===BT_NOGRP?'No project number':(btProj(first).name||first.name||'');
+    h += `<tr class="bt-grp${held?' hold':''}" data-grp="${esc(g)}" aria-expanded="${open}">
+      <td colspan="2"><button type="button" class="gtg" data-btgrp="${esc(g)}" aria-expanded="${open}" aria-label="${open?'Collapse':'Expand'} ${esc(g)}"><i></i>${esc(g===BT_NOGRP?'—':g)}</button></td>
+      <td colspan="2"><span class="gn">${esc(nm)}</span> <span class="gc">${rows.length} line${rows.length===1?'':'s'}${held?' · on hold':''}</span></td><td></td>
+      <td class="r" data-gsum="inv"></td><td class="r" data-gsum="mk"></td><td class="r" data-gsum="cons"></td><td class="r" data-gsum="fee"></td><td class="r" data-gsum="rem"></td><td></td><td class="x">${btSel?`<input type="checkbox" data-selgrp="${esc(g)}" ${rows.every(r=>btSel.ids.has(r.id))?'checked':''} aria-label="Select every line of ${esc(g===BT_NOGRP?'lines with no project number':g)}" title="Select every line of this project">`:''}</td></tr>`;
+  for(const r of rows){
     const fee=btMoney(r.fee), remain=r2(fee-(rem[r.line]||0)), base=btBase(r.num, r.name);
-    h += `<tr data-id="${esc(r.id)}" class="${r.hold?'hold':''}">
+    h += `<tr data-id="${esc(r.id)}" data-g="${esc(g)}" class="bt-gl${r.hold?' hold':''}${open?'':' bt-closed'}">
       <td class="chk"><input type="checkbox" data-f="hold" ${r.hold?'checked':''} aria-label="On hold" ${canWrite?'':'disabled'}></td>
       <td class="num"><div class="numwrap">${base&&RAW.has(base)?`<button class="go" data-go="${esc(base)}" title="Open the ${esc(base)} project overview">↗</button>`:''}<input data-f="num" value="${esc(r.num)}" list="bt-codes" autocomplete="off" placeholder="V…" aria-label="Project number" ${canWrite?'':'readonly'}></div></td>
       <td data-pn data-code="${btProj(r).linked?btBase(r.num):''}">${btPnCell(r)}</td>
@@ -3403,7 +3423,7 @@ function renderBilling(){
       <td class="calc${fee&&remain<0?' neg':''}" data-calc="remain">${fee?btFmt(remain):'—'}</td>
       <td><textarea data-f="notes" rows="1" aria-label="Notes" ${canWrite?'':'readonly'}>${esc(r.notes)}</textarea></td>
       <td class="x">${btSel?`<input type="checkbox" data-sel="1" ${btSel.ids.has(r.id)?'checked':''} aria-label="Select this line">`:canWrite?`<button data-del="1" aria-label="Delete this row" title="Delete this row">×</button>`:''}</td></tr>`;
-  }
+  } }
   h += `</tbody><tfoot><tr><td class="l" colspan="5">Month total</td><td id="bt-tinv"></td><td id="bt-tmk"></td><td id="bt-tcons"></td><td id="bt-tfee"></td><td id="bt-trem"></td><td colspan="2"></td></tr></tfoot></table></div>`;
   body.innerHTML=h;
   body.querySelectorAll('textarea').forEach(btSize);
@@ -3411,6 +3431,24 @@ function renderBilling(){
   btTotals(); btFilter();
   const w=document.querySelector('#bt-body .bt-wrap'); if(w && btScroll.month===bt.month){ w.scrollTop=btScroll.top; w.scrollLeft=btScroll.left; }
 }
+const BT_NOGRP='~none';
+function btGroupKey(r){ return btBase(r.num, r.name) || String(r.num||'').trim().toUpperCase() || BT_NOGRP; }
+const btOpen=new Set((()=>{ try{ return JSON.parse(localStorage.getItem('env.btOpen')||'[]'); }catch(e){ return []; } })());
+const btOpenSave=()=>{ try{ localStorage.setItem('env.btOpen', JSON.stringify([...btOpen])); }catch(e){} };
+function btGroupShow(g, open){
+  if(open) btOpen.add(g); else btOpen.delete(g);
+  const tr=document.querySelector(`#bt-body tr.bt-grp[data-grp="${CSS.escape(g)}"]`); if(tr){ tr.setAttribute('aria-expanded', open); const b=tr.querySelector('.gtg'); b.setAttribute('aria-expanded', open); b.setAttribute('aria-label', `${open?'Collapse':'Expand'} ${g}`); }
+  document.querySelectorAll(`#bt-body tr.bt-gl[data-g="${CSS.escape(g)}"]`).forEach(x=>x.classList.toggle('bt-closed', !open && !x.classList.contains('bt-match')));
+}
+function btGrpAllLabel(){ const b=document.getElementById('bt-grpall'); if(!b) return; const gs=[...document.querySelectorAll('#bt-body tr.bt-grp:not([hidden])')]; const allOpen=gs.length && gs.every(t=>t.getAttribute('aria-expanded')==='true'); b.textContent=allOpen?'Collapse all':'Expand all'; b.hidden=!gs.length; }
+document.getElementById('bt-body').addEventListener('click', e=>{
+  const t=e.target.closest('tr.bt-grp'); if(!t || e.target.closest('a,input,textarea,select')) return;
+  const g=t.dataset.grp; btGroupShow(g, !btOpen.has(g)); btOpenSave(); btGrpAllLabel();
+});
+document.getElementById('bt-grpall').addEventListener('click', ()=>{
+  const gs=[...document.querySelectorAll('#bt-body tr.bt-grp:not([hidden])')].map(t=>t.dataset.grp), open=!gs.every(g=>btOpen.has(g));
+  for(const g of gs) btGroupShow(g, open); btOpenSave(); btGrpAllLabel();
+});
 // remember where the sheet was scrolled (per month), so leaving the tab or a re-render doesn't jump back to the top
 let btScroll={month:null, top:0, left:0};
 document.getElementById('bt-body').addEventListener('scroll',e=>{ const w=e.target; if(!w.classList || !w.classList.contains('bt-wrap') || route()!=='billing') return; btScroll={month:bt.month, top:w.scrollTop, left:w.scrollLeft}; }, true);
@@ -3430,6 +3468,8 @@ function btTotals(){
     const td=document.querySelector(`#bt-body tr[data-id="${CSS.escape(r.id)}"] [data-calc="remain"]`); if(td){ const v=r2(f-(rem[r.line]||0)); td.textContent=f?btFmt(v):'—'; td.classList.toggle('neg', !!f && v<0); } }
   const set=(id,v)=>{ const e=document.getElementById(id); if(e) e.textContent=btFmt(v); };
   set('bt-tinv',inv); set('bt-tmk',mk); set('bt-tcons',cons); set('bt-tfee',fee); set('bt-trem',rm);
+  { const G=new Map(); for(const r of list){ const g=btGroupKey(r), a=G.get(g)||{inv:0,mk:0,cons:0,fee:0,rem:0}; a.inv+=btMoney(r.invoice); a.mk+=btMoney(r.markup); a.cons+=btMoney(r.consultant); const f=btMoney(r.fee); a.fee+=f; if(f) a.rem+=r2(f-(rem[r.line]||0)); G.set(g,a); }
+    document.querySelectorAll('#bt-body tr.bt-grp').forEach(tr=>{ const a=G.get(tr.dataset.grp)||{}; tr.querySelectorAll('[data-gsum]').forEach(td=>{ const v=r2(a[td.dataset.gsum]||0); td.textContent = v ? btFmt(v) : '—'; }); }); }
   const sched=btScheduleFor(bt.month);
   document.getElementById('bt-tiles').innerHTML =
     hsTile(`Invoiced in ${btLabel(bt.month)}`, btFmt(inv), `${list.length} lines · ${held} on hold`) +
@@ -3450,7 +3490,11 @@ function btFilter(){
   const terms=bt.q.split(/\s+/).filter(Boolean), list=btRows(bt.month)||[], by=Object.fromEntries(list.map(r=>[r.id,r])); let shown=0;
   const billed=r=>!!(btMoney(r.invoice)||btMoney(r.markup)||btMoney(r.consultant));   // a line with any amount this month
   document.querySelectorAll('#bt-body tbody tr').forEach(tr=>{ const r=by[tr.dataset.id]; const hay=r?(r.num+' '+btProj(r).name+' '+btSub(r)+' '+(r.name||'')+' '+(r.phase||'')+' '+btPhLabel(r)).toLowerCase():'';
-    const ok=terms.every(t=>hay.includes(t)) && !(r && bt.hideHold && r.hold) && !(r && bt.hideZero && !billed(r) && !btNewIds.has(r.id)); tr.hidden=!ok; if(ok) shown++; });
+    if(tr.classList.contains('bt-grp')) return;
+    const ok=terms.every(t=>hay.includes(t)) && !(r && bt.hideHold && r.hold) && !(r && bt.hideZero && !billed(r) && !btNewIds.has(r.id)); tr.hidden=!ok; if(ok) shown++;
+    tr.classList.toggle('bt-match', !!terms.length && ok); if(tr.classList.contains('bt-gl')) tr.classList.toggle('bt-closed', !btOpen.has(tr.dataset.g) && !(terms.length && ok)); });
+  document.querySelectorAll('#bt-body tr.bt-grp').forEach(g=>{ g.hidden = ![...document.querySelectorAll(`#bt-body tr.bt-gl[data-g="${CSS.escape(g.dataset.grp)}"]`)].some(x=>!x.hidden); });
+  btGrpAllLabel();
   const filt=terms.length||bt.hideHold||bt.hideZero;
   document.getElementById('bt-count').textContent = filt ? (shown?`Showing ${shown} of ${list.length}`:'No lines match') : `${list.length} lines`;
 }
@@ -3465,11 +3509,13 @@ function btSelBar(){
     <button class="btn small" data-btsel="pickhold" ${nh?'':'disabled'} title="Tick every line on hold this month">Select on hold (${nh})</button>
     <button class="btn small" data-btsel="pickzero" ${nz?'':'disabled'} title="Tick every line with no invoice, markup or consultant amount this month">Select no billing (${nz})</button><button class="btn small ${btSel.arm?'danger':''}" data-btsel="del" ${n?'':'disabled'}>${btSel.arm?`Click again to delete ${n} line${n===1?'':'s'}`:`Delete ${n||''} selected`}</button><button class="btn small" data-btsel="none" ${n?'':'disabled'}>Clear</button><button class="btn small" data-btsel="done">Done</button><span class="hint">Removes the ticked lines from ${esc(btLabel(bt.month))} only. Other months and the projects aren’t changed.</span></div>`;
 }
-function btSelRefresh(){ const bar=document.querySelector('#bt-body .bt-selbar'); if(bar) bar.outerHTML=btSelBar(); const all=document.querySelector('#bt-body [data-selall]'); if(all){ const vis=[...document.querySelectorAll('#bt-body tbody tr:not([hidden])')]; const k=vis.filter(tr=>btSel.ids.has(tr.dataset.id)).length; all.checked=!!vis.length && k===vis.length; all.indeterminate=k>0 && k<vis.length; } }
+function btSelRefresh(){ const bar=document.querySelector('#bt-body .bt-selbar'); if(bar) bar.outerHTML=btSelBar(); const all=document.querySelector('#bt-body [data-selall]'); if(all){ const vis=[...document.querySelectorAll('#bt-body tbody tr.bt-gl:not([hidden]):not(.bt-closed)')]; const k=vis.filter(tr=>btSel.ids.has(tr.dataset.id)).length; all.checked=!!vis.length && k===vis.length; all.indeterminate=k>0 && k<vis.length; }
+  document.querySelectorAll('#bt-body [data-selgrp]').forEach(c=>{ const ls=[...document.querySelectorAll(`#bt-body tr.bt-gl[data-g="${CSS.escape(c.dataset.selgrp)}"]:not([hidden])`)]; const k=ls.filter(tr=>btSel.ids.has(tr.dataset.id)).length; c.checked=!!ls.length && k===ls.length; c.indeterminate=k>0 && k<ls.length; }); }
 document.getElementById('bt-selbtn').addEventListener('click',()=>{ btSel = btSel ? null : {month:bt.month, ids:new Set(), arm:false}; renderBilling(); });
 document.getElementById('bt-body').addEventListener('change',e=>{ if(!btSel) return; const t=e.target;
   if(t.dataset.sel){ const id=t.closest('tr[data-id]').dataset.id; t.checked?btSel.ids.add(id):btSel.ids.delete(id); btSel.arm=false; btSelRefresh(); }
-  else if(t.dataset.selall){ document.querySelectorAll('#bt-body tbody tr:not([hidden])').forEach(tr=>{ const c=tr.querySelector('[data-sel]'); if(c) c.checked=t.checked; t.checked?btSel.ids.add(tr.dataset.id):btSel.ids.delete(tr.dataset.id); }); btSel.arm=false; btSelRefresh(); }
+  else if(t.dataset.selgrp){ document.querySelectorAll(`#bt-body tr.bt-gl[data-g="${CSS.escape(t.dataset.selgrp)}"]:not([hidden])`).forEach(tr=>{ const c=tr.querySelector('[data-sel]'); if(c) c.checked=t.checked; t.checked?btSel.ids.add(tr.dataset.id):btSel.ids.delete(tr.dataset.id); }); btSel.arm=false; btSelRefresh(); }
+  else if(t.dataset.selall){ document.querySelectorAll('#bt-body tbody tr.bt-gl:not([hidden]):not(.bt-closed)').forEach(tr=>{ const c=tr.querySelector('[data-sel]'); if(c) c.checked=t.checked; t.checked?btSel.ids.add(tr.dataset.id):btSel.ids.delete(tr.dataset.id); }); btSel.arm=false; btSelRefresh(); }
 });
 document.getElementById('bt-body').addEventListener('click',e=>{ const b=e.target.closest('[data-btsel]'); if(!b || !btSel) return; const a=b.dataset.btsel;
   if(a==='done'){ btSel=null; renderBilling(); }
