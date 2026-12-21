@@ -297,6 +297,11 @@ button.pill:hover{background:var(--hover)}
 .bt-selbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:8px 10px;margin-bottom:8px;border:1.5px solid var(--ink);background:var(--hover)}
 .bt-selbar .btn.danger{background:var(--danger);border-color:var(--danger);color:var(--paper)}
 .bt td.x button{border:0;background:transparent;color:var(--muted);font-size:16px;padding:7px 4px;cursor:pointer}
+.bt td.x{white-space:nowrap}.bt td.x button[data-split]{font-size:14px;padding:7px 2px}.bt td.x button[data-split]:hover{color:var(--accent)}
+.bts-list li{grid-template-columns:minmax(0,1fr) 130px}
+.bts-list input[data-btsfee]{width:100%;font:inherit;font-family:var(--f-mono);font-size:12.5px;text-align:right;padding:4px 6px;border:1px solid var(--rule);background:var(--paper);color:var(--ink)}
+.bts-sum{display:flex;justify-content:space-between;gap:12px;font-family:var(--f-mono);font-size:12.5px;padding:6px 10px}
+.bts-sum .neg{color:var(--danger)}
 .bt td.x button.arm{background:var(--danger);color:var(--paper);font-size:10px;padding:6px 2px}
 .bt tr.hold td{background:var(--bg)}
 .bt tr.bt-grp td{background:var(--paper);border-top:1.5px solid var(--rule);font-weight:600;padding-top:8px;padding-bottom:8px;cursor:pointer;font-variant-numeric:tabular-nums}
@@ -595,8 +600,8 @@ details.about[open] summary{margin-bottom:6px}
 .ovf-mode{border:1px solid var(--rule);padding:8px 12px;display:flex;flex-direction:column;gap:6px;margin:0}
 .ovf-mode legend{font-family:var(--f-mono);font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);padding:0 4px}
 .ovf-mode label{display:flex;gap:8px;align-items:center;font-size:13px}
-#bta-dlg{border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);padding:0;width:min(620px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
-#bta-dlg::backdrop{background:rgba(0,0,0,.35)}
+#bta-dlg,#bts-dlg{border:1.5px solid var(--ink);background:var(--paper);color:var(--ink);padding:0;width:min(620px,calc(100vw - 32px));max-height:calc(100vh - 48px)}
+#bts-dlg::backdrop,#bta-dlg::backdrop{background:rgba(0,0,0,.35)}
 #bta-dlg .field select{width:100%}
 .bta-list{list-style:none;margin:0;padding:0;border:1px solid var(--rule);max-height:50vh;overflow:auto}
 .bta-list li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:8px 10px}
@@ -3399,7 +3404,7 @@ function renderBilling(){
   const cols=[['hold','Hold',''],['num','No.',''],['name','Project name',''],['sub','Line item',''],['phase','Phase',''],['invoice','Invoice','r'],['markup','Markup','r'],['consultant','Consultants','r'],['fee','Total fee','r'],['remain','Remaining','r'],['notes','Notes','']];
   if(btSel && btSel.month!==bt.month) btSel=null;
   document.getElementById('bt-selbtn').textContent = btSel ? 'Done selecting' : 'Select lines';
-  let h=btSelBar()+`<div class="bt-wrap"><table class="bt"><colgroup><col style="width:34px"><col style="width:84px"><col style="width:12%"><col style="width:16%"><col style="width:100px"><col style="width:86px"><col style="width:74px"><col style="width:86px"><col style="width:86px"><col style="width:90px"><col><col style="width:30px"></colgroup><thead><tr>${cols.map(([k,l,c])=>`<th class="${c}" data-sort="${k}" tabindex="0" ${bt.sort===k?`aria-sort="${bt.dir>0?'ascending':'descending'}"`:''}>${l}</th>`).join('')}<th class="x">${btSel?`<input type="checkbox" data-selall="1" aria-label="Select all lines shown" title="Select all lines shown">`:''}</th></tr></thead><tbody>`;
+  let h=btSelBar()+`<div class="bt-wrap"><table class="bt"><colgroup><col style="width:34px"><col style="width:84px"><col style="width:12%"><col style="width:16%"><col style="width:100px"><col style="width:86px"><col style="width:74px"><col style="width:86px"><col style="width:86px"><col style="width:90px"><col><col style="width:52px"></colgroup><thead><tr>${cols.map(([k,l,c])=>`<th class="${c}" data-sort="${k}" tabindex="0" ${bt.sort===k?`aria-sort="${bt.dir>0?'ascending':'descending'}"`:''}>${l}</th>`).join('')}<th class="x">${btSel?`<input type="checkbox" data-selall="1" aria-label="Select all lines shown" title="Select all lines shown">`:''}</th></tr></thead><tbody>`;
   // lines grouped by project number, each group collapsed unless opened (remembered in this browser)
   const groups=new Map();
   for(const r of btSorted(list)){ const g=btGroupKey(r); if(!groups.has(g)) groups.set(g,[]); groups.get(g).push(r); }
@@ -3423,7 +3428,7 @@ function renderBilling(){
       <td class="r"><input data-f="fee" inputmode="decimal" placeholder="0.00" value="${btIn(fee)}" aria-label="Total fee" ${canWrite?'':'readonly'}></td>
       <td class="calc${fee&&remain<0?' neg':''}" data-calc="remain">${fee?btFmt(remain):'—'}</td>
       <td><textarea data-f="notes" rows="1" aria-label="Notes" ${canWrite?'':'readonly'}>${esc(r.notes)}</textarea></td>
-      <td class="x">${btSel?`<input type="checkbox" data-sel="1" ${btSel.ids.has(r.id)?'checked':''} aria-label="Select this line">`:canWrite?`<button data-del="1" aria-label="Delete this row" title="Delete this row">×</button>`:''}</td></tr>`;
+      <td class="x">${btSel?`<input type="checkbox" data-sel="1" ${btSel.ids.has(r.id)?'checked':''} aria-label="Select this line">`:canWrite?`<button data-split="1" aria-label="Split this line into phases" title="Split into phases (DD / CD / CA)">÷</button><button data-del="1" aria-label="Delete this row" title="Delete this row">×</button>`:''}</td></tr>`;
   } }
   h += `</tbody><tfoot><tr><td class="l" colspan="5">Month total</td><td id="bt-tinv"></td><td id="bt-tmk"></td><td id="bt-tcons"></td><td id="bt-tfee"></td><td id="bt-trem"></td><td colspan="2"></td></tr></tfoot></table></div>`;
   body.innerHTML=h;
@@ -3578,6 +3583,7 @@ btBody.addEventListener('keydown',e=>{
 btBody.addEventListener('click',e=>{
   const go=e.target.closest('[data-go]'); if(go){ location.hash='#projects/'+encodeURIComponent(go.dataset.go); return; }
   const th=e.target.closest('th[data-sort]'); if(th){ const k=th.dataset.sort; if(bt.sort!==k){ bt.sort=k; bt.dir=1; } else if(bt.dir===1) bt.dir=-1; else { bt.sort='num'; bt.dir=1; } renderBilling(); return; }
+  const sp=e.target.closest('[data-split]'); if(sp){ const hit=btRowOf(sp); if(hit) btsOpen(hit.r); return; }
   const del=e.target.closest('[data-del]'); if(del){ const hit=btRowOf(del); if(!hit) return;
     if(!del.classList.contains('arm')){ del.classList.add('arm'); del.textContent='Delete?'; setTimeout(()=>{ if(del.isConnected){ del.classList.remove('arm'); del.textContent='×'; } },3000); return; }
     BT.months[bt.month]=BT.months[bt.month].filter(r=>r.id!==hit.r.id); schedRelink(); btPatch(bt.month, hit.r.id, null); renderBilling(); return; }
@@ -3633,6 +3639,71 @@ function btAddLine(g){
   clearTimeout(btTimer); btFlush(); try{ buildLink(); }catch(e){} renderBilling();
   const tr=document.querySelector(`#bt-body tr[data-id="${r.id}"]`); if(tr){ tr.scrollIntoView({block:'nearest'}); tr.classList.add('bt-hl'); setTimeout(()=>tr.classList.remove('bt-hl'),2600); tr.querySelector('[data-f="sub"]')?.focus(); }
   btSaved(`Added a line under ${num||'no project number'}`);
+}
+// ÷ on a line: split it (e.g. MEP or Structural) into DD / CD / CA lines, each with its own total fee and remaining
+const BTS_ST=[['SD','Pre-Design'],['DD','Design Development'],['CD','Construction Docs'],['CA','Construction Admin']];
+const btsDlg=document.createElement('dialog'); btsDlg.id='bts-dlg'; btsDlg.setAttribute('aria-labelledby','bts-title'); document.body.appendChild(btsDlg);
+let bts=null;   // {id, base, fee, pick:Set, fees:{}, touched, to}
+const btsBase = r => (btSub(r)||'').replace(/\s*[-–:]\s*(SD|DD|CD|CA)\s*$/i,'').trim() || BT_SHORT[btPhLabel(r)] || 'Line';
+function btsOpen(r){
+  if(!canWrite) return;
+  bts={id:r.id, base:btsBase(r), fee:btMoney(r.fee), pick:new Set(['DD','CD','CA']), fees:{}, touched:false, to:'DD'};
+  btsSpread(); btsRender(); btsDlg.showModal(); btsDlg.querySelector('[data-btsfee]')?.focus();
+}
+function btsSpread(){   // share the line's total fee evenly until a fee is typed in
+  if(bts.touched) return; const on=BTS_ST.filter(([k])=>bts.pick.has(k)); if(!on.length) return;
+  const cents=Math.round(bts.fee*100), each=Math.floor(cents/on.length);
+  on.forEach(([k],i)=>{ bts.fees[k]=(i===on.length-1 ? cents-each*(on.length-1) : each)/100; });
+}
+function btsSum(){
+  const on=BTS_ST.filter(([k])=>bts.pick.has(k)), tot=r2(on.reduce((t,[k])=>t+btMoney(bts.fees[k]),0)), diff=r2(tot-bts.fee);
+  const el=btsDlg.querySelector('.bts-sum'); if(el) el.innerHTML=`<span>Total of the phases: <b>${btFmt(tot)}</b></span><span class="${diff?'neg':''}">${bts.fee? (diff? `${diff>0?'+':''}${btFmt(diff)} vs the line’s ${btFmt(bts.fee)}` : `matches the line’s ${btFmt(bts.fee)}`) : ''}</span>`;
+  const b=btsDlg.querySelector('[data-bts="go"]'); if(b){ b.disabled=on.length<2; b.textContent=on.length<2?'Pick at least 2 phases':`Split into ${on.length} lines`; }
+  const sel=btsDlg.querySelector('#bts-to'); if(sel){ if(!bts.pick.has(bts.to)) bts.to=(on[0]||[''])[0]; sel.innerHTML=on.map(([k])=>`<option value="${k}" ${k===bts.to?'selected':''}>${esc(bts.base)} - ${k}</option>`).join(''); }
+}
+function btsRender(){
+  const r=(btRows(bt.month)||[]).find(x=>x.id===bts.id); if(!r){ btsDlg.close(); return; }
+  const billed=btHasBilling(r);
+  btsDlg.innerHTML=`<form method="dialog" class="ovf">
+    <h2 id="bts-title">Split ${esc(bts.base)} into phases</h2>
+    <p class="hint">${esc(r.num||'')} · each phase becomes its own line, named like “${esc(bts.base)} - DD”, with its own total fee and remaining. Earlier months’ invoices on this line stay with the first phase.</p>
+    <div class="field"><label for="bts-base">Line item name</label><input id="bts-base" value="${esc(bts.base)}" autocomplete="off"></div>
+    <ul class="bta-list bts-list">${BTS_ST.map(([k,n])=>`<li><label><input type="checkbox" data-btsk="${k}" ${bts.pick.has(k)?'checked':''}><i class="sw" style="background:${COLOR[n]||COLOR.General}"></i> <b>${k}</b> <span class="hint" style="padding:0">${esc(n)}</span></label>
+      <input data-btsfee="${k}" inputmode="decimal" placeholder="Total fee" aria-label="${k} total fee" value="${bts.pick.has(k)&&bts.fees[k]?btIn(bts.fees[k]):''}" ${bts.pick.has(k)?'':'disabled'}></li>`).join('')}</ul>
+    <div class="bts-sum"></div>
+    ${billed?`<div class="field"><label for="bts-to">This month’s invoice, markup and consultant amounts go on</label><select id="bts-to"></select></div>`:''}
+    <div class="ovf-btns"><button type="button" class="btn" data-bts="cancel">Cancel</button><button type="button" class="btn primary" data-bts="go">Split</button></div>
+  </form>`;
+  btsSum();
+}
+btsDlg.addEventListener('change',e=>{ const t=e.target; if(!bts) return;
+  if(t.dataset.btsk){ const k=t.dataset.btsk; if(t.checked) bts.pick.add(k); else bts.pick.delete(k);
+    const f=btsDlg.querySelector(`[data-btsfee="${k}"]`); f.disabled=!t.checked; btsSpread();
+    btsDlg.querySelectorAll('[data-btsfee]').forEach(x=>{ x.value = bts.pick.has(x.dataset.btsfee)&&bts.fees[x.dataset.btsfee] ? btIn(bts.fees[x.dataset.btsfee]) : ''; }); btsSum(); }
+  else if(t.id==='bts-to') bts.to=t.value;
+});
+btsDlg.addEventListener('input',e=>{ const t=e.target; if(!bts) return;
+  if(t.dataset.btsfee){ bts.fees[t.dataset.btsfee]=btMoney(t.value); bts.touched=true; btsSum(); }
+  else if(t.id==='bts-base'){ bts.base=t.value.trim()||'Line'; btsSum(); }
+});
+btsDlg.addEventListener('click',e=>{ const b=e.target.closest('[data-bts]'); if(!b) return; if(b.dataset.bts==='go') btsApply(); else { btsDlg.close(); bts=null; } });
+function btsApply(){
+  const k=bt.month, list=btRows(k)||[], r=list.find(x=>x.id===bts.id); if(!r || !canWrite) return;
+  const on=BTS_ST.map(([s])=>s).filter(s=>bts.pick.has(s)); if(on.length<2) return;
+  const to=btHasBilling(r) ? (on.includes(bts.to)?bts.to:on[0]) : on[0], amt={invoice:btMoney(r.invoice), markup:btMoney(r.markup), consultant:btMoney(r.consultant)}, zero={invoice:0, markup:0, consultant:0};
+  const pn=btProj(r).name||'', i0=list.indexOf(r), ids=[r.id];
+  const base0=typeof r.seq==='number'?r.seq:i0, next=list.find((x,i)=>i>i0 && typeof x.seq==='number' && x.seq>base0), gap=next?(next.seq-base0):1;
+  on.forEach((s,i)=>{
+    const sub=`${bts.base} - ${s}`, fee=r2(btMoney(bts.fees[s])), money=s===to?amt:zero;
+    if(i===0){ const patch={sub, name:pn?pn+' - '+sub:sub, fee, ...money}; Object.assign(r, patch); btPatch(k, r.id, patch); return; }
+    const n={id:btUid(), seq:base0+gap*i/(on.length), hold:!!r.hold, num:r.num, name:pn?pn+' - '+sub:sub, sub, ...(typeof r.pname==='string'?{pname:r.pname}:{}),
+      ...(r.sph?{sph:r.sph}:{}), ...(r.phname?{phname:r.phname}:{}), phase:r.phase||'', fee, notes:'', line:btUid(), ...money};
+    list.splice(i0+i, 0, n); btNewIds.add(n.id); btPatch(k, n.id, n); ids.push(n.id);
+  });
+  btOpen.add(btGroupKey(r)); btOpenSave(); btsDlg.close(); bts=null;
+  clearTimeout(btTimer); btFlush(); try{ buildLink(); }catch(e){} schedRelink(); renderBilling();
+  ids.forEach(id=>{ const tr=document.querySelector(`#bt-body tr[data-id="${id}"]`); if(tr){ tr.classList.add('bt-hl'); setTimeout(()=>tr.classList.remove('bt-hl'),2600); } });
+  btSaved(`Split into ${ids.length} lines: ${on.join(', ')}`);
 }
 const btaDlg=document.createElement('dialog'); btaDlg.id='bta-dlg'; btaDlg.setAttribute('aria-labelledby','bta-title'); document.body.appendChild(btaDlg);
 let bta={code:'', pick:new Set()};
