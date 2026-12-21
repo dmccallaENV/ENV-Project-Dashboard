@@ -3404,7 +3404,6 @@ function renderBilling(){
   const groups=new Map();
   for(const r of btSorted(list)){ const g=btGroupKey(r); if(!groups.has(g)) groups.set(g,[]); groups.get(g).push(r); }
   const gkeys=[...groups.keys()].sort((a,b)=>{ const c=a===BT_NOGRP?1:b===BT_NOGRP?-1:byNum(a,b); return bt.sort==='num'&&bt.dir==='desc'?-c:c; });
-  for(const g of gkeys){ const rows=groups.get(g); if(rows.some(r=>btNewIds.has(r.id))) btOpen.add(g); }
   for(const g of gkeys){ const rows=groups.get(g), open=btOpen.has(g), held=rows.every(r=>r.hold), first=rows[0], nm=g===BT_NOGRP?'No project number':(btProj(first).name||first.name||'');
     h += `<tr class="bt-grp${held?' hold':''}" data-grp="${esc(g)}" aria-expanded="${open}">
       <td colspan="2"><button type="button" class="gtg" data-btgrp="${esc(g)}" aria-expanded="${open}" aria-label="${open?'Collapse':'Expand'} ${esc(g)}"><i></i>${esc(g===BT_NOGRP?'—':g)}</button></td>
@@ -3552,7 +3551,7 @@ function btOnEdit(e){
   if(f==='num'){ const td=hit.tr.querySelector('[data-pn]'); const was=td.dataset.code||''; const now=btProj(hit.r).linked?btBase(v):''; if(now!==was){ if(!now && typeof hit.r.pname!=='string'){ hit.r.pname=(was&&RAW.get(was)) ? RAW.get(was).name : btSplit(hit.r.name)[0]; btPatch(bt.month, hit.r.id, {pname:hit.r.pname}); } td.innerHTML=btPnCell(hit.r); td.dataset.code=now; const t=td.querySelector('textarea'); if(t) btSize(t); } }
   if(e.target.tagName==='TEXTAREA') btSize(e.target);
   if(f==='num'){ const a=btAutoPhase(hit.r); if(a) extra={...(extra||{}), ...a}; }
-  if(f==='num') setTimeout(btGoArrows,0);
+  if(f==='num'){ setTimeout(btGoArrows,0); setTimeout(()=>{ btOpen.add(btGroupKey(hit.r)); btOpenSave(); },0); }
   btPatch(bt.month, hit.r.id, {[f]:v, ...(extra||{})}); btTotals();
   if(['invoice','markup','consultant','fee','num','phase','sph','phname','name','sub'].includes(f)){ schedRelink(); const pc=hit.tr.querySelector('[data-phc]'); if(pc && !pc.contains(document.activeElement)) pc.innerHTML=btPhCell(hit.r); else if(pc && (f==='sph'||f==='phname')){ pc.innerHTML=btPhCell(hit.r); pc.querySelector('select')?.focus(); } }
 }
@@ -3619,7 +3618,7 @@ function btAddBlank(){
   const list=BT.months[bt.month] || (BT.months[bt.month]=[]); if(!BT.has[bt.month]) BT.has[bt.month]=false;
   const seq=list.reduce((m,r)=>Math.max(m, typeof r.seq==='number'?r.seq:-1),-1)+1;
   const r={id:btUid(), seq, hold:false, num:'', name:'', sub:'', pname:'', invoice:0, markup:0, consultant:0, fee:0, notes:'', line:btUid()};
-  list.push(r); btNewIds.add(r.id); btPatch(bt.month, r.id, r); renderBilling();
+  list.push(r); btNewIds.add(r.id); btOpen.add(btGroupKey(r)); btOpenSave(); btPatch(bt.month, r.id, r); renderBilling();
   const tr=document.querySelector(`#bt-body tr[data-id="${r.id}"]`); if(tr){ tr.scrollIntoView({block:'nearest'}); tr.querySelector('[data-f="num"]').focus(); }
 }
 // "+ Line" on a project's heading: a new blank line item under the same project number, ready to type
@@ -3688,9 +3687,9 @@ function btaAdd(){
     const sub = prev ? btSub(prev) : (BT_SHORT[x.q.phase]||x.q.phase);
     const r={id:btUid(), seq:seq++, hold:false, num:code, name:(d.name||code)+' - '+sub, sub, sph:x.q.id, phase:FEE2TS[x.q.phase]||'', invoice:0, markup:0, consultant:0,
       fee: prev ? btMoney(prev.fee) : (x.billFee ? 0 : (+x.q.fee||0)), notes:'', line: prev ? lineId(prev) : btUid()};
-    list.push(r); btNewIds.add(r.id); btPatch(k, r.id, r); ids.push(r.id);
+    list.push(r); btNewIds.add(r.id); btOpen.add(btGroupKey(r)); btPatch(k, r.id, r); ids.push(r.id);
   }
-  clearTimeout(btTimer); btFlush(); try{ buildLink(); }catch(e){} schedRelink(); renderBilling();
+  btOpenSave(); clearTimeout(btTimer); btFlush(); try{ buildLink(); }catch(e){} schedRelink(); renderBilling();
   const tr=document.querySelector(`#bt-body tr[data-id="${ids[0]}"]`); if(tr){ tr.scrollIntoView({block:'center'}); tr.classList.add('bt-hl'); setTimeout(()=>tr.classList.remove('bt-hl'),2600); tr.querySelector('[data-f="invoice"]')?.focus(); }
   btSaved(`Added ${ids.length} line${ids.length>1?'s':''} for ${code}`);
 }
