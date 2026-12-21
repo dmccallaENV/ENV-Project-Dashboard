@@ -303,6 +303,8 @@ button.pill:hover{background:var(--hover)}
 .bt tr.bt-grp:hover td{background:var(--hover)}
 .bt tr.bt-grp td.r{text-align:right;padding-right:10px}
 .bt tr.bt-grp td:first-child{padding-left:10px}
+.bt tr.bt-grp .gadd{font:inherit;font-size:12px;font-weight:600;border:1px solid var(--rule);background:var(--paper);color:inherit;border-radius:4px;padding:2px 8px;cursor:pointer;white-space:nowrap}
+.bt tr.bt-grp .gadd:hover{background:var(--accent);border-color:var(--accent);color:#fff}
 .bt tr.bt-grp .gtg{font:inherit;font-weight:700;border:0;background:transparent;color:inherit;cursor:pointer;padding:0;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .bt tr.bt-grp .gtg i{display:inline-block;width:0;height:0;border-left:5px solid currentColor;border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .15s}
 .bt tr.bt-grp[aria-expanded="true"] .gtg i{transform:rotate(90deg)}
@@ -3406,7 +3408,7 @@ function renderBilling(){
   for(const g of gkeys){ const rows=groups.get(g), open=btOpen.has(g), held=rows.every(r=>r.hold), first=rows[0], nm=g===BT_NOGRP?'No project number':(btProj(first).name||first.name||'');
     h += `<tr class="bt-grp${held?' hold':''}" data-grp="${esc(g)}" aria-expanded="${open}">
       <td colspan="2"><button type="button" class="gtg" data-btgrp="${esc(g)}" aria-expanded="${open}" aria-label="${open?'Collapse':'Expand'} ${esc(g)}"><i></i>${esc(g===BT_NOGRP?'—':g)}</button></td>
-      <td colspan="2"><span class="gn">${esc(nm)}</span> <span class="gc">${rows.length} line${rows.length===1?'':'s'}${held?' · on hold':''}</span></td><td></td>
+      <td colspan="2"><span class="gn">${esc(nm)}</span> <span class="gc">${rows.length} line${rows.length===1?'':'s'}${held?' · on hold':''}</span></td><td>${canWrite&&!btSel?`<button type="button" class="gadd" data-btaddln="${esc(g)}" title="Add a line item under ${esc(g===BT_NOGRP?'lines with no project number':g)}">+ Line</button>`:''}</td>
       <td class="r" data-gsum="inv"></td><td class="r" data-gsum="mk"></td><td class="r" data-gsum="cons"></td><td class="r" data-gsum="fee"></td><td class="r" data-gsum="rem"></td><td></td><td class="x">${btSel?`<input type="checkbox" data-selgrp="${esc(g)}" ${rows.every(r=>btSel.ids.has(r.id))?'checked':''} aria-label="Select every line of ${esc(g===BT_NOGRP?'lines with no project number':g)}" title="Select every line of this project">`:''}</td></tr>`;
   for(const r of rows){
     const fee=btMoney(r.fee), remain=r2(fee-(rem[r.line]||0)), base=btBase(r.num, r.name);
@@ -3442,7 +3444,8 @@ function btGroupShow(g, open){
 }
 function btGrpAllLabel(){ const b=document.getElementById('bt-grpall'); if(!b) return; const gs=[...document.querySelectorAll('#bt-body tr.bt-grp:not([hidden])')]; const allOpen=gs.length && gs.every(t=>t.getAttribute('aria-expanded')==='true'); b.textContent=allOpen?'Collapse all':'Expand all'; b.hidden=!gs.length; }
 document.getElementById('bt-body').addEventListener('click', e=>{
-  const t=e.target.closest('tr.bt-grp'); if(!t || e.target.closest('a,input,textarea,select')) return;
+  const ad=e.target.closest('[data-btaddln]'); if(ad){ btAddLine(ad.dataset.btaddln); return; }
+  const t=e.target.closest('tr.bt-grp'); if(!t || e.target.closest('a,input,textarea,select,button:not(.gtg)')) return;
   const g=t.dataset.grp; btGroupShow(g, !btOpen.has(g)); btOpenSave(); btGrpAllLabel();
 });
 document.getElementById('bt-grpall').addEventListener('click', ()=>{
@@ -3618,6 +3621,19 @@ function btAddBlank(){
   const r={id:btUid(), seq, hold:false, num:'', name:'', sub:'', pname:'', invoice:0, markup:0, consultant:0, fee:0, notes:'', line:btUid()};
   list.push(r); btNewIds.add(r.id); btPatch(bt.month, r.id, r); renderBilling();
   const tr=document.querySelector(`#bt-body tr[data-id="${r.id}"]`); if(tr){ tr.scrollIntoView({block:'nearest'}); tr.querySelector('[data-f="num"]').focus(); }
+}
+// "+ Line" on a project's heading: a new blank line item under the same project number, ready to type
+function btAddLine(g){
+  if(!canWrite) return;
+  const list=BT.months[bt.month] || (BT.months[bt.month]=[]); if(!BT.has[bt.month]) BT.has[bt.month]=false;
+  const same=list.filter(r=>btGroupKey(r)===g), first=same[0]||{}, num=g===BT_NOGRP?'':(btBase(first.num, first.name)||String(first.num||g));
+  const seq=list.reduce((m,r)=>Math.max(m, typeof r.seq==='number'?r.seq:-1),-1)+1;
+  const pname=(RAW.get(num)&&RAW.get(num).name) || btProj(first).name || first.name || '';
+  const r={id:btUid(), seq, hold:false, num, name:pname, sub:'', pname:'', invoice:0, markup:0, consultant:0, fee:0, notes:'', line:btUid()};
+  list.push(r); btNewIds.add(r.id); btOpen.add(g); btOpenSave(); btPatch(bt.month, r.id, r);
+  clearTimeout(btTimer); btFlush(); try{ buildLink(); }catch(e){} renderBilling();
+  const tr=document.querySelector(`#bt-body tr[data-id="${r.id}"]`); if(tr){ tr.scrollIntoView({block:'nearest'}); tr.classList.add('bt-hl'); setTimeout(()=>tr.classList.remove('bt-hl'),2600); tr.querySelector('[data-f="sub"]')?.focus(); }
+  btSaved(`Added a line under ${num||'no project number'}`);
 }
 const btaDlg=document.createElement('dialog'); btaDlg.id='bta-dlg'; btaDlg.setAttribute('aria-labelledby','bta-title'); document.body.appendChild(btaDlg);
 let bta={code:'', pick:new Set()};
