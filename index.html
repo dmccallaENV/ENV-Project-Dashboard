@@ -3450,10 +3450,11 @@ function btLineItems(g){
 }
 function btLiPick(r, g, list){
   const here=new Set(list.filter(x=>x.id!==r.id).map(lineId)), mine=lineId(r);
+  const ph=btPhLabel(r), inPh=x=>!ph || btPhLabel({num:r.num, name:x.sub, sph:x.sph, phname:x.phname, phase:x.phase})===ph;   // only line items in this line's phase
   const seen=new Map(); for(const x of btLineItems(g).values()){ if(!x.sub && !x.fee) continue; const key=x.sub.trim().toLowerCase()||x.line; const o=seen.get(key); if(!o || x.last>=o.last || here.has(x.line)) seen.set(key, x); }   // same name twice (older months): show the newest
-  const its=[...seen.values()].filter(x=>x.line!==mine).sort((a,b)=>a.sub.localeCompare(b.sub,undefined,{numeric:true}));
+  const its=[...seen.values()].filter(x=>x.line!==mine && inPh(x)).sort((a,b)=>a.sub.localeCompare(b.sub,undefined,{numeric:true}));
   const opts=its.map(x=>`<option value="${esc(x.line)}" ${here.has(x.line)?'disabled':''}>${esc(x.sub||'(no line item name)')}${x.fee?' · '+esc(btFmt(x.fee)):''}${here.has(x.line)?' (already on this month)':''}</option>`).join('');
-  return `<select class="li-pick" data-lipick="1" aria-label="Pick a line item" title="Pick a line item already on this project, or start a new one"><option value="" selected>Line items${g===BT_NOGRP?'':' on '+esc(g)}</option>${its.length?`<optgroup label="Already on this project">${opts}</optgroup>`:''}<option value="__new">+ New line item</option></select>`;
+  return `<select class="li-pick" data-lipick="1" aria-label="Pick a line item" title="Pick a line item already on this project, or start a new one"><option value="" selected>Line items${ph?' in '+esc(BT_SHORT[ph]||ph):''}${g===BT_NOGRP?'':' on '+esc(g)}</option>${its.length?`<optgroup label="${ph?'Already in '+esc(BT_SHORT[ph]||ph):'Already on this project'}">${opts}</optgroup>`:`<option value="" disabled>${ph?'None in '+esc(BT_SHORT[ph]||ph)+' yet':'None yet'}</option>`}<option value="__new">+ New line item</option></select>`;
 }
 function btLineSet(line, patch, skipId){   // apply to every month's row of one line item
   for(const k of btKeys()) for(const x of BT.months[k]||[]) if(lineId(x)===line && x.id!==skipId){ Object.assign(x, patch); btPatch(k, x.id, patch); }
@@ -3579,6 +3580,7 @@ function btOnEdit(e){
   if(f==='num'){ const a=btAutoPhase(hit.r); if(a) extra={...(extra||{}), ...a}; }
   if(f==='num'){ setTimeout(btGoArrows,0); setTimeout(()=>{ btOpen.add(btGroupKey(hit.r)); btOpenSave(); },0); }
   btPatch(bt.month, hit.r.id, {[f]:v, ...(extra||{})}); btTotals();
+  if(['num','phase','sph','phname'].includes(f)){ const lp=hit.tr.querySelector('[data-lipick]'); if(lp) lp.outerHTML=btLiPick(hit.r, btGroupKey(hit.r), btRows(bt.month)||[]); }
   if(['invoice','markup','consultant','fee','num','phase','sph','phname','name','sub'].includes(f)){ schedRelink(); const pc=hit.tr.querySelector('[data-phc]'); if(pc && !pc.contains(document.activeElement)) pc.innerHTML=btPhCell(hit.r); else if(pc && (f==='sph'||f==='phname')){ pc.innerHTML=btPhCell(hit.r); pc.querySelector('select')?.focus(); } }
 }
 btBody.addEventListener('change',e=>{ const t=e.target; if(!t.dataset || !t.dataset.lipick) return; const hit=btRowOf(t); if(!hit || !canWrite) return;
