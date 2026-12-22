@@ -280,6 +280,10 @@ button.pill:hover{background:var(--hover)}
 .bt td{border-bottom:1px solid var(--grid);padding:0;vertical-align:top;background:var(--paper)}
 .bt td input:not([type=checkbox]),.bt td textarea{width:100%;font:inherit;font-size:13px;color:var(--ink);background:transparent;border:0;padding:8px 6px;display:block;resize:none;line-height:1.35}
 .bt td textarea{min-height:34px;overflow:hidden}
+.bt .li-w{display:flex;align-items:stretch;gap:0}.bt .li-w textarea{flex:1;min-width:0}
+.bt .li-pick{flex:0 0 22px;width:22px;min-height:34px;border:0;border-left:1px solid var(--grid);background:transparent;color:var(--muted);cursor:pointer;padding:0;font:inherit;font-size:12px;appearance:none;-webkit-appearance:none;text-align:center;text-align-last:center;
+  background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:7px 15px,11px 15px;background-size:4px 4px;background-repeat:no-repeat;color:transparent}
+.bt .li-pick:hover,.bt .li-pick:focus{background-color:var(--hover)}.bt .li-pick option{color:var(--ink);background:var(--paper)}
 .bt td input:focus,.bt td textarea:focus{outline:2px solid var(--accent);outline-offset:-2px}
 .bt td.r input{text-align:right;font-size:12.5px}
 .bt td.chk{text-align:center}
@@ -3420,7 +3424,7 @@ function renderBilling(){
       <td class="chk"><input type="checkbox" data-f="hold" ${r.hold?'checked':''} aria-label="On hold" ${canWrite?'':'disabled'}></td>
       <td class="num"><div class="numwrap">${base&&RAW.has(base)?`<button class="go" data-go="${esc(base)}" title="Open the ${esc(base)} project overview">↗</button>`:''}<input data-f="num" value="${esc(r.num)}" list="bt-codes" autocomplete="off" placeholder="V…" aria-label="Project number" ${canWrite?'':'readonly'}></div></td>
       <td data-pn data-code="${btProj(r).linked?btBase(r.num):''}">${btPnCell(r)}</td>
-      <td><textarea data-f="sub" rows="1" aria-label="Line item" ${canWrite?'':'readonly'} title="${r.name?esc('Original name in Billing: '+r.name):''}">${esc(btSub(r))}</textarea></td>
+      <td><div class="li-w"><textarea data-f="sub" rows="1" aria-label="Line item" ${canWrite?'':'readonly'} title="Typing renames this line item in every month${r.name?esc(' · Original name in Billing: '+r.name):''}">${esc(btSub(r))}</textarea>${canWrite&&!btSel?btLiPick(r, g, list):''}</div></td>
       <td class="phc" data-phc>${btPhCell(r)}</td>
       <td class="r"><input data-f="invoice" inputmode="decimal" placeholder="0.00" value="${btIn(btMoney(r.invoice))}" aria-label="Invoice amount" ${canWrite?'':'readonly'}></td>
       <td class="r"><input data-f="markup" inputmode="decimal" placeholder="0.00" value="${btIn(btMoney(r.markup))}" aria-label="ENV markup" title="Fills in as 10% of Consultants when you enter them; you can type over it" ${canWrite?'':'readonly'}></td>
@@ -3438,6 +3442,22 @@ function renderBilling(){
   const w=document.querySelector('#bt-body .bt-wrap'); if(w && btScroll.month===bt.month){ w.scrollTop=btScroll.top; w.scrollLeft=btScroll.left; }
 }
 const BT_NOGRP='~none';
+// line items of a project across every month: the total fee belongs to the line item, so every month's row of it shares one fee
+function btLineItems(g){
+  const m=new Map();
+  for(const k of btKeys()) for(const r of BT.months[k]||[]){ if(btGroupKey(r)!==g) continue; const id=lineId(r); m.set(id, {line:id, sub:btSub(r)||'', fee:btMoney(r.fee), sph:r.sph||'', phname:r.phname||'', phase:r.phase||'', last:k}); }
+  return m;
+}
+function btLiPick(r, g, list){
+  const here=new Set(list.filter(x=>x.id!==r.id).map(lineId)), mine=lineId(r);
+  const seen=new Map(); for(const x of btLineItems(g).values()){ if(!x.sub && !x.fee) continue; const key=x.sub.trim().toLowerCase()||x.line; const o=seen.get(key); if(!o || x.last>=o.last || here.has(x.line)) seen.set(key, x); }   // same name twice (older months): show the newest
+  const its=[...seen.values()].filter(x=>x.line!==mine).sort((a,b)=>a.sub.localeCompare(b.sub,undefined,{numeric:true}));
+  const opts=its.map(x=>`<option value="${esc(x.line)}" ${here.has(x.line)?'disabled':''}>${esc(x.sub||'(no line item name)')}${x.fee?' · '+esc(btFmt(x.fee)):''}${here.has(x.line)?' (already on this month)':''}</option>`).join('');
+  return `<select class="li-pick" data-lipick="1" aria-label="Pick a line item" title="Pick a line item already on this project, or start a new one"><option value="" selected>Line items${g===BT_NOGRP?'':' on '+esc(g)}</option>${its.length?`<optgroup label="Already on this project">${opts}</optgroup>`:''}<option value="__new">+ New line item</option></select>`;
+}
+function btLineSet(line, patch, skipId){   // apply to every month's row of one line item
+  for(const k of btKeys()) for(const x of BT.months[k]||[]) if(lineId(x)===line && x.id!==skipId){ Object.assign(x, patch); btPatch(k, x.id, patch); }
+}
 function btGroupKey(r){ return btBase(r.num, r.name) || String(r.num||'').trim().toUpperCase() || BT_NOGRP; }
 const btOpen=new Set((()=>{ try{ return JSON.parse(localStorage.getItem('env.btOpen')||'[]'); }catch(e){ return []; } })());
 const btOpenSave=()=>{ try{ localStorage.setItem('env.btOpen', JSON.stringify([...btOpen])); }catch(e){} };
@@ -3550,7 +3570,8 @@ function btOnEdit(e){
   let extra=null;
   if(f==='sph'){ const d=btDoc(hit.r), q=d&&d.phases.find(x=>x.id===v); hit.r.phase = q ? (FEE2TS[q.phase]||'') : ''; extra={phase:hit.r.phase}; }
   if(f==='phname'){ hit.r.phase = FEE2TS[v]||''; extra={phase:hit.r.phase}; }
-  if(f==='fee' || f==='phase' || f==='sph' || f==='phname'){ for(const k of btKeys()) for(const r of BT.months[k]) if(r.line===hit.r.line && r.id!==hit.r.id){ r[f]=v; if(extra) Object.assign(r,extra); btPatch(k, r.id, {[f]:v, ...(extra||{})}); } }
+  if(f==='sub'){ const pn=btProj(hit.r).name||''; hit.r.name = pn ? pn+' - '+v : v; extra={name:hit.r.name}; btLineSet(lineId(hit.r), {sub:v, name:hit.r.name}, hit.r.id); }
+  if(f==='fee' || f==='phase' || f==='sph' || f==='phname'){ for(const k of btKeys()) for(const r of BT.months[k]) if(lineId(r)===lineId(hit.r) && r.id!==hit.r.id){ r[f]=v; if(extra) Object.assign(r,extra); btPatch(k, r.id, {[f]:v, ...(extra||{})}); } }
   if(f==='phase'){ e.target.className = 'phsel ph-'+(v||'none'); }
   if(f==='consultant'){ const mk=Math.round(v*10)/100; hit.r.markup=mk; extra={...(extra||{}), markup:mk}; const mi=hit.tr.querySelector('[data-f="markup"]'); if(mi) mi.value=mk?btIn(mk):''; }   // ENV markup is 10% of consultant fees
   if(f==='num'){ const td=hit.tr.querySelector('[data-pn]'); const was=td.dataset.code||''; const now=btProj(hit.r).linked?btBase(v):''; if(now!==was){ if(!now && typeof hit.r.pname!=='string'){ hit.r.pname=(was&&RAW.get(was)) ? RAW.get(was).name : btSplit(hit.r.name)[0]; btPatch(bt.month, hit.r.id, {pname:hit.r.pname}); } td.innerHTML=btPnCell(hit.r); td.dataset.code=now; const t=td.querySelector('textarea'); if(t) btSize(t); } }
@@ -3560,6 +3581,23 @@ function btOnEdit(e){
   btPatch(bt.month, hit.r.id, {[f]:v, ...(extra||{})}); btTotals();
   if(['invoice','markup','consultant','fee','num','phase','sph','phname','name','sub'].includes(f)){ schedRelink(); const pc=hit.tr.querySelector('[data-phc]'); if(pc && !pc.contains(document.activeElement)) pc.innerHTML=btPhCell(hit.r); else if(pc && (f==='sph'||f==='phname')){ pc.innerHTML=btPhCell(hit.r); pc.querySelector('select')?.focus(); } }
 }
+btBody.addEventListener('change',e=>{ const t=e.target; if(!t.dataset || !t.dataset.lipick) return; const hit=btRowOf(t); if(!hit || !canWrite) return;
+  const v=t.value, r=hit.r, g=btGroupKey(r); t.value='';
+  if(v==='__new'){
+    const patch={line:btUid(), sub:'', fee:0}; const pn=btProj(r).name||''; patch.name=pn;
+    Object.assign(r, patch); btPatch(bt.month, r.id, patch);
+    btSaved('New line item: type its name and total fee');
+  } else if(v){
+    const it=btLineItems(g).get(v); if(!it) return;
+    if((btRows(bt.month)||[]).some(x=>x.id!==r.id && lineId(x)===v)){ flash('That line item is already on this month.'); return; }
+    const pn=btProj(r).name||'';
+    const patch={line:v, sub:it.sub, name:pn?pn+' - '+it.sub:it.sub, fee:it.fee, ...(it.sph?{sph:it.sph}:{}), ...(it.phname?{phname:it.phname}:{}), phase:it.phase};
+    Object.assign(r, patch); btPatch(bt.month, r.id, patch);
+    btSaved(`Now billing ${it.sub||'that line item'}${it.fee?' · total fee '+btFmt(it.fee):''}`);
+  } else return;
+  clearTimeout(btTimer); btFlush(); schedRelink(); renderBilling();
+  const tr=document.querySelector(`#bt-body tr[data-id="${r.id}"]`); if(tr){ tr.classList.add('bt-hl'); setTimeout(()=>tr.classList.remove('bt-hl'),2600); if(v==='__new') tr.querySelector('[data-f="sub"]')?.focus(); }
+});
 // some browsers only send "change" for drop-downs: treat it as an edit when the saved value differs
 btBody.addEventListener('change',e=>{ const t=e.target, f=t.dataset&&t.dataset.f;
   if(t.tagName==='SELECT' && t.isConnected && ['sph','phname','phase'].includes(f)){ const hit=btRowOf(t); if(hit && (hit.r[f]||'')!==t.value && !(String(t.value).startsWith('new:') && t.dataset.took===t.value)) btOnEdit(e); if(Object.keys(btPend).length){ clearTimeout(btTimer); btFlush(); } } });
@@ -3695,7 +3733,7 @@ function btsApply(){
   const base0=typeof r.seq==='number'?r.seq:i0, next=list.find((x,i)=>i>i0 && typeof x.seq==='number' && x.seq>base0), gap=next?(next.seq-base0):1;
   on.forEach((s,i)=>{
     const sub=`${bts.base} - ${s}`, fee=r2(btMoney(bts.fees[s])), money=s===to?amt:zero;
-    if(i===0){ const patch={sub, name:pn?pn+' - '+sub:sub, fee, ...money}; Object.assign(r, patch); btPatch(k, r.id, patch); return; }
+    if(i===0){ const patch={sub, name:pn?pn+' - '+sub:sub, fee, ...money}; Object.assign(r, patch); btPatch(k, r.id, patch); btLineSet(lineId(r), {sub, name:patch.name, fee}, r.id); return; }
     const n={id:btUid(), seq:base0+gap*i/(on.length), hold:!!r.hold, num:r.num, name:pn?pn+' - '+sub:sub, sub, ...(typeof r.pname==='string'?{pname:r.pname}:{}),
       ...(r.sph?{sph:r.sph}:{}), ...(r.phname?{phname:r.phname}:{}), phase:r.phase||'', fee, notes:'', line:btUid(), ...money};
     list.splice(i0+i, 0, n); btNewIds.add(n.id); btPatch(k, n.id, n); ids.push(n.id);
